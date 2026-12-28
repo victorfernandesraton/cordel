@@ -26,7 +26,7 @@ Princípio central: **os `.md` nunca são apagados**. Eles continuam sendo a fon
 
 ## Status
 
-Projeto em fase de design — sem código ainda. Todo o design (schema de frontmatter, semântica de escopo, contratos de comandos, medidor de tokens, MVP) está documentado em [`docs/design.md`](docs/design.md), a partir da conversa de concepção.
+MVP implementado em Rust: `rebuild`, `context` (`--budget`/`--measure`/`--explain`/`--format`), `lint` e `count` funcionais, com 98 testes e gate de cobertura de 95% (`cargo llvm-cov`). O design completo — e o roadmap pós-MVP (`import`, `mirror`, `propose`, `list`, `search`, `stats`, `doctor`, `dupes`, `stale`) — está em [`docs/design.md`](docs/design.md), a partir da conversa de concepção.
 
 ## Uso (projetado)
 

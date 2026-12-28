@@ -437,15 +437,17 @@ Escopo deliberado: o cordel é a camada normativa curada. Não é memória, não
 
 ## 13. Escopo do MVP
 
+> **Status (2026-12-28): MVP implementado e validado.** Os quatro comandos (`rebuild`, `context`, `lint`, `count`) estão funcionais em Rust, com 98 testes (unitários + round-trip do índice + e2e via `assert_cmd`) e gate de cobertura de 95% linhas passando via `cargo llvm-cov --fail-under-lines 95`. O comportamento foi verificado neste repositório (acervo próprio em `docs/rules/` + `.cordel/config.toml`). O que resta do roadmap está listado na tabela abaixo e nos itens abertos (seção 18).
+
 ```mermaid
 flowchart TD
-    subgraph MVP
+    subgraph MVP["MVP (implementado)"]
         R[rebuild] --> X[context --budget --measure]
         L[lint --config] -.-> CI[CI: lint --strict, stale --check]
         CNT[count]
     end
     subgraph Pós-MVP
-        FMT[fmt] ~~~ P[propose] ~~~ LS[list/search] ~~~ ST[stats/doctor] ~~~ D[dupes]
+        IMP[import] ~~~ FMT[fmt] ~~~ P[propose] ~~~ LS[list/search] ~~~ ST[stats/doctor] ~~~ D[dupes]
     end
 ```
 
@@ -544,9 +546,11 @@ Zeroize não libera memória mais cedo — zera o conteúdo no drop. O "quando l
 
 ## 18. Itens abertos
 
-- Ordem de implementação dos comandos do MVP — a estrutura e o estilo estão fixos (seção 17); falta apenas decidir a sequência de codificação.
+- **Pós-MVP (em ordem de prioridade)**: `cordel import` (moats legados → acervo, alta prioridade — seção 15) → `cordel mirror` → `propose` → `list --scope`/`search` → `stats`/`doctor` → `fmt` → `dupes`/`stale --check`.
 - Comportamento de `extends` em cadeia (raiz + múltiplos filhos) — design mínimo decidido, detalhes adiados.
 - Embedding vetorial (qual modelo, dimensões, quando indexar) — marcado como pós-MVP no DuckDB VSS.
 - `cordel mirror` — geração do espelho `AGENTS.md` (só regras `always`) a partir do índice (seção 12.2).
 - Extração de nós/arestas de diagramas (`md_block_node`/`md_block_edge`) — pós-MVP.
 - OCR de imagens (texto dentro de capturas/diagramas rasterizados) — pós-MVP; sem ele, imagens são buscáveis só por alt/caption.
+- Cobertura de ramos de erro do índice (`index.rs` 86%): erros de DB em runtime exigem falha simulada; aceito acima do gate global de 95%.
+- `cargo-audit`/`cargo-deny` no CI do projeto (pipeline definido em `AGENTS.md`, ainda sem workflow arquivo).

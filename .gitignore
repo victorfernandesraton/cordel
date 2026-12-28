@@ -1,0 +1,5 @@
+/target
+/.cordel/index.duckdb
+/.cordel/cache/
+/.cordel/stats.jsonl
+/.cordel/proposals.jsonl

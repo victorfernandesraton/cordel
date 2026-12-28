@@ -1,0 +1,9 @@
+[rules]
+dirs = "docs/rules/**/*.md"
+ignore = [".git/**", "target/**"]
+
+[context]
+default_budget = 2000
+
+[tokens]
+default_model = "gpt-4o"
