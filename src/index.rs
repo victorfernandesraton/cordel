@@ -42,6 +42,15 @@ CREATE TABLE IF NOT EXISTS md_row (
 CREATE TABLE IF NOT EXISTS md_block (
   rule_id TEXT, kind TEXT, block_idx INTEGER, heading TEXT, text_flat TEXT, source_hash TEXT
 );
+CREATE TABLE IF NOT EXISTS md_block_node (
+  rule_id TEXT, block_idx INTEGER, node_id TEXT, label TEXT
+);
+CREATE TABLE IF NOT EXISTS md_block_edge (
+  rule_id TEXT, block_idx INTEGER, src TEXT, dst TEXT, label TEXT
+);
+CREATE TABLE IF NOT EXISTS rule_embedding (
+  rule_id TEXT PRIMARY KEY, model TEXT, dim INTEGER, vector TEXT
+);
 ";
 
 /// Open (and initialize) the index database.
@@ -63,6 +72,8 @@ pub fn truncate(connection: &Connection) -> Result<(), CordelError> {
          DELETE FROM md_column;
          DELETE FROM md_row;
          DELETE FROM md_block;
+         DELETE FROM md_block_node;
+         DELETE FROM md_block_edge;
          DELETE FROM source_file;",
     )?;
     Ok(())
@@ -182,6 +193,33 @@ pub fn insert_rule(
             record.hash,
         ])?;
     }
+
+    // Mermaid graph nodes and edges (design 5.3, pós-MVP extraction).
+    for (block_idx, block) in blocks.iter().enumerate() {
+        for node in &block.nodes {
+            let mut node_statement = connection.prepare(
+                "INSERT INTO md_block_node (rule_id, block_idx, node_id, label) VALUES (?, ?, ?, ?)",
+            )?;
+            node_statement.execute(duckdb::params![
+                record.id,
+                block_idx as i64,
+                node.id,
+                node.label,
+            ])?;
+        }
+        for edge in &block.edges {
+            let mut edge_statement = connection.prepare(
+                "INSERT INTO md_block_edge (rule_id, block_idx, src, dst, label) VALUES (?, ?, ?, ?, ?)",
+            )?;
+            edge_statement.execute(duckdb::params![
+                record.id,
+                block_idx as i64,
+                edge.src,
+                edge.dst,
+                edge.label,
+            ])?;
+        }
+    }
     Ok(())
 }
 
@@ -234,4 +272,128 @@ fn load_scopes(connection: &Connection, rule_id: &str) -> Result<Vec<String>, Co
         scopes.push(row?);
     }
     Ok(scopes)
+}
+
+/// Rules that carry at least one artifact of the given kind.
+pub fn rules_with_artifact(
+    connection: &Connection,
+    kind: &str,
+) -> Result<Vec<String>, CordelError> {
+    let sql = match kind {
+        "table" => "SELECT DISTINCT rule_id FROM md_table",
+        "diagram" => "SELECT DISTINCT rule_id FROM md_block WHERE kind IN ('mermaid', 'plantuml')",
+        "image" => "SELECT DISTINCT rule_id FROM md_block WHERE kind LIKE 'image:%'",
+        _ => return Ok(Vec::new()),
+    };
+    let mut statement = connection.prepare(sql)?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let mut ids = Vec::new();
+    for row in rows {
+        ids.push(row?);
+    }
+    Ok(ids)
+}
+
+/// Artifact hits for lexical search over tables, diagrams and images.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtifactHit {
+    pub kind: String,
+    pub source_path: String,
+    pub heading: String,
+    pub text: String,
+}
+
+/// Search artifact flat text for query words; rank by hit count.
+pub fn search_artifacts(
+    connection: &Connection,
+    words: &[String],
+) -> Result<Vec<ArtifactHit>, CordelError> {
+    let mut statement = connection.prepare(
+        "SELECT 'table', r.source_path, t.name, m.text_flat
+         FROM md_row m JOIN rule r ON r.id = m.rule_id
+         JOIN md_table t ON t.rule_id = m.rule_id
+         UNION ALL
+         SELECT 'diagram', r.source_path, b.heading, b.text_flat
+         FROM md_block b JOIN rule r ON r.id = b.rule_id
+         WHERE b.kind IN ('mermaid', 'plantuml')",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    })?;
+
+    let mut hits = Vec::new();
+    for row in rows {
+        let (kind, source_path, heading, text) = row?;
+        let lowered = text.to_ascii_lowercase();
+        let score = words
+            .iter()
+            .filter(|word| lowered.contains(word.as_str()))
+            .count();
+        if score > 0 {
+            hits.push(ArtifactHit {
+                kind: kind.to_string(),
+                source_path,
+                heading,
+                text,
+            });
+        }
+    }
+    hits.sort_by(|a, b| b.heading.cmp(&a.heading));
+    Ok(hits)
+}
+
+/// Store one rule embedding (JSON float array; model is local by contract).
+pub fn store_embedding(
+    connection: &Connection,
+    rule_id: &str,
+    model: &str,
+    dim: usize,
+    vector: &[f32],
+) -> Result<(), CordelError> {
+    let json = serde_json::to_string(vector).unwrap_or_else(|_| "[]".to_string());
+    connection.execute(
+        "INSERT OR REPLACE INTO rule_embedding (rule_id, model, dim, vector) VALUES (?, ?, ?, ?)",
+        duckdb::params![rule_id, model, dim as i64, json],
+    )?;
+    Ok(())
+}
+
+/// One stored embedding for cosine ranking.
+#[derive(Debug, Clone)]
+pub struct Embedding {
+    pub rule_id: String,
+    pub model: String,
+    pub vector: Vec<f32>,
+}
+
+/// Load all embeddings for a model.
+pub fn load_embeddings(
+    connection: &Connection,
+    model: &str,
+) -> Result<Vec<Embedding>, CordelError> {
+    let mut statement =
+        connection.prepare("SELECT rule_id, model, vector FROM rule_embedding WHERE model = ?")?;
+    let rows = statement.query_map([model], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (rule_id, model, json) = row?;
+        let vector: Vec<f32> = serde_json::from_str(&json).unwrap_or_default();
+        out.push(Embedding {
+            rule_id,
+            model,
+            vector,
+        });
+    }
+    Ok(out)
 }

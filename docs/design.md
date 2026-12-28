@@ -299,19 +299,21 @@ Resolve raiz primeiro, filho depois. `dirs += [...]` acrescenta. Para o MVP, sob
 | `cordel lint [--config] [--strict]` | valida config (padrões sem match, exclusões suspeitas), escopos vazios/órfãos/absolutos, campos obrigatórios |
 | `cordel count <arquivo\|->` | conta tokens de um texto (stdin com `-`) |
 
-### 8.2 Pós-MVP
+### 8.2 Pós-MVP (implementado em 2026-12-28, salvo indicado)
 
-| Comando | Papel |
-|---|---|
-| `import` | **alta prioridade** — fatia moats legados (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`) em regras com escopo sugerido por LLM + revisão humana; porta de entrada da adoção (seção 15) |
-| `fmt` | normaliza frontmatter; reordena negativos antes de positivos (respeitando `--preserve-order`) |
-| `propose` | escrita do agente em `.cordel/proposals.jsonl` (com revisão humana depois) — restringida por `propose.allow_targets` |
-| `list --scope <path\|glob> [--tag] [--kind diagram\|table\|image]` | regras e blocos cujo scope/casamento aplica ao path (inverso do `context`, mesmo motor) |
-| `search` | busca lexical/vetorial no acervo — regras, tabelas, diagramas e referências de mídia |
-| `stats [--since] [--rule]` | histórico de economia a partir de `.cordel/stats.jsonl` |
-| `doctor [--tokens]` | regras mais caras por injeção — candidatos a virar tabela estruturada |
-| `dupes` | conflito semântico real entre regras de mesmo escopo |
-| `stale --check` | falha se o índice está desatualizado em relação aos `.md` |
+| Comando | Papel | Status |
+|---|---|---|
+| `import` | **alta prioridade** — fatia moats legados (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`) por heading, sugere escopo de paths citados no texto, grava em `proposals.jsonl` para revisão humana; nunca escreve no acervo | ✅ heurístico, zero API |
+| `propose` | proposta de regra nova em `.cordel/proposals.jsonl` (id kebab-case, `propose.allow_targets` restritivo, corpo por `--file` ou stdin); revisão humana obrigatória | ✅ |
+| `list --scope <path\|glob> [--tag] [--kind rule\|table\|diagram\|image]` | regras e blocos que aplicam ao path (inverso do `context`, mesmo motor); `--kind` consulta artefatos no índice | ✅ |
+| `search <query> [--semantic]` | busca lexical (regras + md_row + md_block) rankeada por hits; `--semantic` usa embeddings locais com cosseno em Rust | ✅ lexical; semântica com `hashing-256` |
+| `stats` | histórico em `.cordel/stats.jsonl` — **gravado automaticamente por `context`** (append-only) | ✅ |
+| `doctor [--tokens]` | agregação de `stats.jsonl`: invocações, economia %, regras mais injetadas | ✅ |
+| `mirror [--force]` | gera `AGENTS.md` espelho com só as regras `always`; recusa sobrescrever arquivo humano sem `--force` | ✅ |
+| `fmt [--check]` | normaliza **só o frontmatter** (ordem canônica de campos, corpo byte-a-byte). **Desvio deliberado de 6.3**: a ordem dos globs de scope é preservada — último-match-vence significa que reordenar é mudança semântica, não formatação | ✅ |
+| `embed [--model]` | embeddings locais offline: backend default `hashing-256` (FNV-1a feature hashing, 256 dims, L2), vetores em `rule_embedding`; `search --semantic` faz cosseno em Rust. Modelo ONNX local (fastembed) é evolução futura — escolha do modelo em aberto | ✅ backend hashing |
+| `dupes` | conflito semântico real entre regras de mesmo escopo | ⏳ pós-MVP v2 (heurístico, sem LLM) |
+| `stale --check` | `cordel stale`: falha (exit 1) se hash de origem divergiu do índice | ✅ |
 
 ### 8.3 Contratos de comportamento do `context`
 
@@ -437,7 +439,11 @@ Escopo deliberado: o cordel é a camada normativa curada. Não é memória, não
 
 ## 13. Escopo do MVP
 
-> **Status (2026-12-28): MVP implementado e validado.** Os quatro comandos (`rebuild`, `context`, `lint`, `count`) estão funcionais em Rust, com 98 testes (unitários + round-trip do índice + e2e via `assert_cmd`) e gate de cobertura de 95% linhas passando via `cargo llvm-cov --fail-under-lines 95`. O comportamento foi verificado neste repositório (acervo próprio em `docs/rules/` + `.cordel/config.toml`). O que resta do roadmap está listado na tabela abaixo e nos itens abertos (seção 18).
+> **Status (2026-12-28): MVP e pós-MVP (ondas 1-3 + partes da 4) implementados e validados.** Todos os comandos das seções 8.1/8.2 estão funcionais em Rust, com 175 testes (unitários + round-trip do índice + e2e via `assert_cmd`), gate de cobertura de 95% linhas passando, clippy `-D warnings` limpo e workflow de CI (`ci.yml`). Comportamento verificado por dogfooding neste repositório: o acervo próprio (`docs/rules/` + `.cordel/config.toml`) é indexado, consultado (`context`, `list`, `search`, `search --semantic`), medido (`stats.jsonl` → `doctor`) e governado (`lint`, `stale`, `fmt`, `import` → `proposals.jsonl`, `propose`, `mirror` — cujo guard recusou sobrescrever o `AGENTS.md` humano do próprio repo). Restam na tabela e na seção 18: `dupes` v2, modelo ONNX de embeddings e as extensões da onda 4.
+
+## Princípio transversal do pós-MVP: zero API externa
+
+Todas as funcionalidades de "inteligência" rodam 100% offline: `import` é heurístico, `search --semantic` usa embeddings locais, `dupes` será heurístico. Nenhuma chave de API, nenhuma chamada de rede em runtime — isso é o que distingue o cordel das alternativas SaaS/proprietárias e mantém o `rebuild` instantâneo.
 
 ```mermaid
 flowchart TD
@@ -467,7 +473,8 @@ flowchart TD
 | OCR de imagens | | ✅ |
 | `cordel import` (moat legado → acervo, alta prioridade) | | ✅ |
 | Tokenizer Claude | heurística | ajuste empírico |
-| `fmt`, `propose`, `list`, `search`, `dupes`, `stale` | | ✅ |
+| `fmt`, `propose`, `list`, `search`, `stale`, `mirror`, `embed` | | ✅ |
+| `dupes` | | ✅ (v2 heurístico) |
 
 O MVP fecha o argumento: "aqui está a injeção, aqui está o baseline, aqui está a economia". Estimativa de esforço: rebuild + context + lint em ~300–400 linhas de Rust.
 
@@ -546,11 +553,11 @@ Zeroize não libera memória mais cedo — zera o conteúdo no drop. O "quando l
 
 ## 18. Itens abertos
 
-- **Pós-MVP (em ordem de prioridade)**: `cordel import` (moats legados → acervo, alta prioridade — seção 15) → `cordel mirror` → `propose` → `list --scope`/`search` → `stats`/`doctor` → `fmt` → `dupes`/`stale --check`.
+- **`dupes` v2** — heurístico (mesmo escopo + sobreposição de tags/corpo), sem LLM (princípio zero API).
+- **Modelo ONNX de embeddings** — substituir o backend `hashing-256` por modelo local (fastembed-rs, ex. MiniLM); escolha do modelo (qualidade vs tamanho do pacote) em aberto. O download único via HuggingFace é rede no primeiro uso, não API em runtime; alternativa zero-rede é shippar o modelo no crate (~90 MB).
+- **Índice vetorial HNSW** — migrar o cosseno em Rust para VSS/HNSW do DuckDB quando o corpus crescer (hoje é consulta linear, suficiente para ~milhares de regras).
+- **`apply` de proposals** — bloqueado deliberadamente (decisão 4): o cordel nunca edita `.md` de regra; só se abrir a fronteira.
 - Comportamento de `extends` em cadeia (raiz + múltiplos filhos) — design mínimo decidido, detalhes adiados.
-- Embedding vetorial (qual modelo, dimensões, quando indexar) — marcado como pós-MVP no DuckDB VSS.
-- `cordel mirror` — geração do espelho `AGENTS.md` (só regras `always`) a partir do índice (seção 12.2).
-- Extração de nós/arestas de diagramas (`md_block_node`/`md_block_edge`) — pós-MVP.
-- OCR de imagens (texto dentro de capturas/diagramas rasterizados) — pós-MVP; sem ele, imagens são buscáveis só por alt/caption.
-- Cobertura de ramos de erro do índice (`index.rs` 86%): erros de DB em runtime exigem falha simulada; aceito acima do gate global de 95%.
-- `cargo-audit`/`cargo-deny` no CI do projeto (pipeline definido em `AGENTS.md`, ainda sem workflow arquivo).
+- Cobertura de ramos de erro do índice (`index.rs`): erros de DB em runtime exigem falha simulada; gate global de 95% segue passando.
+- OCR de imagens (texto dentro de capturas/diagramas rasterizados) — sem ele, imagens são buscáveis só por alt/caption.
+- Nós/arestas de mermaid v2 — além de `flowchart/graph` (subgraph, estilos, clusters).

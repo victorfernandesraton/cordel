@@ -548,3 +548,432 @@ fn rebuild_skips_plain_md_without_frontmatter() {
 fn annuled_text(text: &str) -> String {
     text.to_string()
 }
+
+// ---------- pós-MVP: stats, list, search, stale, mirror, fmt, doctor,
+// ---------- import, propose, embed
+
+const RULE_GLOBAL_WITH_TABLE: &str = "---\n\
+id: db-conventions\n\
+tags: [db]\n\
+priority: soft\n\
+status: active\n\
+rationale: database naming rules\n\
+---\n\n\
+Database naming rules.\n\n\
+| tabela | prefixo |\n|---|---|\n| users | usr |\n\n\
+![db schema](img/db.png)\n\n\
+```mermaid\nflowchart LR\n  API[api] -->|sql| DB[postgres]\n```\n";
+
+#[test]
+fn context_records_stats_jsonl() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+    bin()
+        .current_dir(dir.path())
+        .args(["context", "export", "--path", "src/api/mod.py"])
+        .assert()
+        .success();
+
+    let stats =
+        std::fs::read_to_string(dir.path().join(".cordel/stats.jsonl")).expect("stats file");
+    assert!(stats.contains("\"cmd\":\"context\""));
+    assert!(stats.contains("auth-export-permissions"));
+    assert!(stats.contains("\"baseline\":"));
+}
+
+#[test]
+fn doctor_aggregates_stats() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+    bin()
+        .current_dir(dir.path())
+        .args(["context", "export", "--path", "src/api/mod.py"])
+        .assert()
+        .success();
+    bin()
+        .current_dir(dir.path())
+        .args(["context", "export", "--path", "src/api/mod.py"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["doctor", "--tokens"])
+        .assert()
+        .success()
+        .stdout(contains("invocations: 2"))
+        .stdout(contains("auth-export-permissions (2 injections)"));
+}
+
+#[test]
+fn doctor_without_history_reports_hint() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["doctor", "--tokens"])
+        .assert()
+        .success()
+        .stdout(contains("no invocations recorded"));
+}
+
+#[test]
+fn list_returns_rules_for_a_scope_target() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["list", "--scope", "src/api/mod.py"])
+        .assert()
+        .success()
+        .stdout(contains("auth-export-permissions"))
+        .stdout(contains("docs/rules/auth.md"));
+
+    // style tag: code-style has no scope -> applies to any path
+    bin()
+        .current_dir(dir.path())
+        .args(["list", "--scope", "src/api/mod.py", "--tag", "style"])
+        .assert()
+        .success()
+        .stdout(contains("code-style"));
+
+    bin()
+        .current_dir(dir.path())
+        .args(["list", "--scope", "src/api/mod.py", "--tag", "db"])
+        .assert()
+        .success()
+        .stdout(contains("no matching rules"));
+}
+
+#[test]
+fn list_filters_by_kind() {
+    let dir = setup_project();
+    std::fs::write(dir.path().join("docs/rules/db.md"), RULE_GLOBAL_WITH_TABLE).expect("write");
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    // auth.md also carries a table and a diagram; only db.md has an image
+    bin()
+        .current_dir(dir.path())
+        .args(["list", "--kind", "image"])
+        .assert()
+        .success()
+        .stdout(contains("db-conventions"))
+        .stdout(contains("auth-export-permissions").not());
+
+    bin()
+        .current_dir(dir.path())
+        .args(["list", "--kind", "diagram"])
+        .assert()
+        .success()
+        .stdout(contains("db-conventions"))
+        .stdout(contains("auth-export-permissions"));
+}
+
+#[test]
+fn search_ranks_rules_and_artifacts() {
+    let dir = setup_project();
+    std::fs::write(dir.path().join("docs/rules/db.md"), RULE_GLOBAL_WITH_TABLE).expect("write");
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["search", "naming prefixo"])
+        .assert()
+        .success()
+        .stdout(contains("db-conventions"));
+
+    // artifact hits: md_row text_flat "users usr" matches the table row
+    bin()
+        .current_dir(dir.path())
+        .args(["search", "users usr"])
+        .assert()
+        .success()
+        .stdout(contains("table"))
+        .stdout(contains("users usr"));
+
+    bin()
+        .current_dir(dir.path())
+        .args(["search", "zzz"])
+        .assert()
+        .success()
+        .stdout(contains("no matches"));
+}
+
+#[test]
+fn search_semantic_requires_embeddings_then_works() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["search", "database naming", "--semantic"])
+        .assert()
+        .success()
+        .stdout(contains("no embeddings stored"));
+
+    bin()
+        .current_dir(dir.path())
+        .args(["embed"])
+        .assert()
+        .success();
+    bin()
+        .current_dir(dir.path())
+        .args(["search", "database naming", "--semantic"])
+        .assert()
+        .success()
+        .stdout(contains("cos="));
+}
+
+#[test]
+fn embed_vectorizes_rules_offline() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+    bin()
+        .current_dir(dir.path())
+        .args(["embed"])
+        .assert()
+        .success()
+        .stdout(contains("2 rule(s) vectorized"))
+        .stdout(contains("hashing-256"));
+
+    bin()
+        .current_dir(dir.path())
+        .args(["embed", "--model", "external-api-model"])
+        .assert()
+        .code(1)
+        .stderr(contains("unknown embedding model"));
+}
+
+#[test]
+fn stale_passes_after_rebuild_and_fails_after_edit() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+    bin()
+        .current_dir(dir.path())
+        .args(["stale"])
+        .assert()
+        .success()
+        .stdout(contains("index is up to date"));
+
+    std::fs::write(
+        dir.path().join("docs/rules/auth.md"),
+        RULE_AUTH.replace("Auth rules body.", "CHANGED body."),
+    )
+    .expect("write");
+    bin()
+        .current_dir(dir.path())
+        .args(["stale"])
+        .assert()
+        .code(1)
+        .stderr(contains("stale"));
+}
+
+#[test]
+fn mirror_writes_always_rules_and_refuses_hand_edited_file() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["mirror"])
+        .assert()
+        .success()
+        .stdout(contains("mirror written"));
+
+    let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).expect("mirror");
+    assert!(agents.contains("cordel mirror"));
+    assert!(agents.contains("code-style"));
+    assert!(!agents.contains("auth-export-permissions"));
+
+    // second run over its own output is fine
+    bin()
+        .current_dir(dir.path())
+        .args(["mirror"])
+        .assert()
+        .success();
+
+    // a hand-written AGENTS.md is protected
+    std::fs::write(dir.path().join("AGENTS.md"), "hand written\n").expect("write");
+    bin()
+        .current_dir(dir.path())
+        .args(["mirror"])
+        .assert()
+        .code(1)
+        .stderr(contains("--force"));
+}
+
+#[test]
+fn fmt_check_fails_on_messy_frontmatter_and_fmt_fixes() {
+    let dir = setup_project();
+    std::fs::write(
+        dir.path().join("docs/rules/messy.md"),
+        "---\nid: messy\ntags: [messy]\nrationale: out of order\nscope:\n  - src/**\npriority: hard\nstatus: active\n---\nbody\n",
+    )
+    .expect("write");
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["fmt", "--check"])
+        .assert()
+        .code(1)
+        .stderr(contains("would reformat"));
+
+    bin()
+        .current_dir(dir.path())
+        .args(["fmt"])
+        .assert()
+        .success();
+    let fixed = std::fs::read_to_string(dir.path().join("docs/rules/messy.md")).expect("read");
+    assert!(fixed.starts_with("---\nid: messy\nscope:\n  - src/**\n"));
+    assert!(fixed.ends_with("body\n"));
+
+    bin()
+        .current_dir(dir.path())
+        .args(["fmt", "--check"])
+        .assert()
+        .success()
+        .stdout(contains("all rule files are normalized"));
+}
+
+#[test]
+fn import_slices_legacy_moat_into_proposals() {
+    let dir = setup_project();
+    std::fs::write(
+        dir.path().join("CLAUDE.md"),
+        "## Auth Module\nuse bearer tokens in src/api/auth.py\n\n## Export Rules\nno exports without approval\n",
+    )
+    .expect("write");
+
+    bin()
+        .current_dir(dir.path())
+        .args(["import", "CLAUDE.md"])
+        .assert()
+        .success()
+        .stdout(contains("2 candidate(s)"))
+        .stdout(contains("never writes to the corpus"));
+
+    let proposals =
+        std::fs::read_to_string(dir.path().join(".cordel/proposals.jsonl")).expect("proposals");
+    assert!(proposals.contains("\"kind\":\"import\""));
+    assert!(proposals.contains("auth-module"));
+    assert!(proposals.contains("src/api/auth.py/**"));
+
+    // corpus untouched (decision 4)
+    assert!(dir
+        .path()
+        .join("docs/rules/auth-module.md")
+        .metadata()
+        .is_err());
+}
+
+#[test]
+fn import_skips_ids_already_in_corpus() {
+    let dir = setup_project();
+    std::fs::write(
+        dir.path().join("CLAUDE.md"),
+        "## Auth export permissions\nreuse the existing auth rule\n",
+    )
+    .expect("write");
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+    bin()
+        .current_dir(dir.path())
+        .args(["import", "CLAUDE.md"])
+        .assert()
+        .success()
+        .stdout(contains("1 duplicate(s) skipped"));
+}
+
+#[test]
+fn propose_records_proposal_without_touching_corpus() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args([
+            "propose",
+            "--id",
+            "logging-conventions",
+            "--scope",
+            "src/**",
+            "--tag",
+            "logging",
+            "--body",
+            "-",
+        ])
+        .write_stdin("always use structured logging\n")
+        .assert()
+        .success()
+        .stdout(contains("proposal recorded"));
+
+    let proposals =
+        std::fs::read_to_string(dir.path().join(".cordel/proposals.jsonl")).expect("proposals");
+    assert!(proposals.contains("logging-conventions"));
+    assert!(proposals.contains("structured logging"));
+
+    // invalid id rejected
+    bin()
+        .current_dir(dir.path())
+        .args(["propose", "--id", "Bad Id", "--body", "-"])
+        .write_stdin("x")
+        .assert()
+        .code(1)
+        .stderr(contains("invalid rule id"));
+
+    // missing body rejected
+    bin()
+        .current_dir(dir.path())
+        .args(["propose", "--id", "a-b"])
+        .assert()
+        .code(1)
+        .stderr(contains("no body provided"));
+}

@@ -7,6 +7,7 @@ use crate::config::{self, Config};
 use crate::err::CordelError;
 use crate::index::{self, RuleRow};
 use crate::scope::{self, Pattern};
+use crate::stats;
 use crate::tokens::Counter;
 use zeroize::Zeroizing;
 
@@ -20,13 +21,27 @@ pub struct Output {
 }
 
 /// Run the context command end to end.
+///
+/// Every successful invocation appends one line to `.cordel/stats.jsonl`
+/// (design 9): the economy loop must be measurable even without --measure.
 pub fn run(args: &ContextArgs) -> Output {
     let config = match config::load() {
         Ok(config) => config,
         Err(e) => return error_output(&e),
     };
     match execute(args, &config) {
-        Ok(output) => output,
+        Ok((output, stats)) => {
+            let stats_path = config
+                .index_path
+                .parent()
+                .map(|dir| dir.join("stats.jsonl"));
+            if let (Some(path), Some(record)) = (stats_path, stats) {
+                if let Err(e) = stats::append(&path, &record) {
+                    eprintln!("warning: could not write stats: {e}");
+                }
+            }
+            output
+        }
         Err(e) => error_output(&e),
     }
 }
@@ -39,7 +54,10 @@ fn error_output(e: &CordelError) -> Output {
     }
 }
 
-fn execute(args: &ContextArgs, config: &Config) -> Result<Output, CordelError> {
+fn execute(
+    args: &ContextArgs,
+    config: &Config,
+) -> Result<(Output, Option<stats::StatsRecord>), CordelError> {
     if !config.index_path.is_file() {
         return Err(CordelError::IndexMissing);
     }
@@ -64,11 +82,23 @@ fn execute(args: &ContextArgs, config: &Config) -> Result<Output, CordelError> {
         (true, OnExceed::Fail) => crate::exit::BUDGET_EXCEEDED,
         _ => crate::exit::OK,
     };
-    Ok(Output {
-        stdout,
-        stderr: report,
-        exit,
-    })
+    let record = stats::StatsRecord {
+        cmd: "context".to_string(),
+        rules: included.iter().map(|rule| rule.id.clone()).collect(),
+        injected: included.iter().map(|rule| rule.token_count).sum(),
+        baseline: baseline_for_stats(&included, config, args),
+        model: counter.model().to_string(),
+        budget: budget(args, config),
+        heuristic,
+    };
+    Ok((
+        Output {
+            stdout,
+            stderr: report,
+            exit,
+        },
+        Some(record),
+    ))
 }
 
 fn budget(args: &ContextArgs, config: &Config) -> usize {
@@ -298,6 +328,15 @@ fn measure(
         percent(baseline.saturating_sub(injected), baseline),
     ));
     report
+}
+
+/// Baseline for the stats record (same definition as --measure realistic).
+fn baseline_for_stats(included: &[RuleRow], config: &Config, args: &ContextArgs) -> usize {
+    let matched_files: Vec<&str> = included
+        .iter()
+        .map(|rule| rule.source_path.as_str())
+        .collect();
+    sum_baseline(included, matched_files, config, args)
 }
 
 /// Baseline = full tokens of the matched rule sources; `full` adds the
