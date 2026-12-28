@@ -977,3 +977,84 @@ fn propose_records_proposal_without_touching_corpus() {
         .code(1)
         .stderr(contains("no body provided"));
 }
+
+// ---------- dupes: heuristic conflict detection ----------
+
+const RULE_AUTH_DUPLICATE: &str = "---\n\
+id: auth-export-backup\n\
+scope:\n\
+  - src/api/**\n\
+tags: [auth, export]\n\
+priority: soft\n\
+status: active\n\
+rationale: duplicated auth rule on purpose\n\
+---\n\n\
+Export endpoints require approval before merge.\n";
+
+#[test]
+fn dupes_detects_overlapping_scopes_and_tags() {
+    let dir = setup_project();
+    std::fs::write(dir.path().join("docs/rules/auth2.md"), RULE_AUTH_DUPLICATE).expect("write");
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["dupes"])
+        .assert()
+        .success()
+        .stdout(contains("1 potential conflict(s)"))
+        .stdout(contains("auth-export-permissions <-> auth-export-backup"))
+        .stdout(contains("scopes overlap near: src/api/**"))
+        .stdout(contains("shared tags: auth, export"));
+}
+
+#[test]
+fn dupes_reports_nothing_when_scopes_are_disjoint() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["dupes"])
+        .assert()
+        .success()
+        .stdout(contains("no potential duplicates detected"));
+}
+
+#[test]
+fn dupes_respects_min_words_threshold() {
+    let dir = setup_project();
+    // shared tag (auth) makes it reportable regardless of min_words
+    std::fs::write(dir.path().join("docs/rules/auth2.md"), RULE_AUTH_DUPLICATE).expect("write");
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["dupes", "--min-words", "99"])
+        .assert()
+        .success()
+        .stdout(contains("1 potential conflict(s)"));
+}
+
+#[test]
+fn dupes_fails_without_index() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["dupes"])
+        .assert()
+        .code(1)
+        .stderr(contains("index missing"));
+}

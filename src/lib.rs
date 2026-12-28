@@ -9,6 +9,7 @@ pub mod config;
 pub mod context;
 pub mod count;
 pub mod doctor;
+pub mod dupes;
 pub mod embed;
 pub mod err;
 pub mod fmtcmd;
@@ -62,6 +63,7 @@ pub fn run(cli: cli::Cli) -> ExitCode {
         cli::Cmd::Import(args) => result_code(import::run(&args)),
         cli::Cmd::Propose(args) => result_code(propose::run(&args)),
         cli::Cmd::Embed(args) => result_code(embed::run(&args)),
+        cli::Cmd::Dupes(args) => result_code(dupes::run(&args)),
     };
     ExitCode::from(code as u8)
 }

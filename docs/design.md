@@ -312,7 +312,7 @@ Resolve raiz primeiro, filho depois. `dirs += [...]` acrescenta. Para o MVP, sob
 | `mirror [--force]` | gera `AGENTS.md` espelho com só as regras `always`; recusa sobrescrever arquivo humano sem `--force` | ✅ |
 | `fmt [--check]` | normaliza **só o frontmatter** (ordem canônica de campos, corpo byte-a-byte). **Desvio deliberado de 6.3**: a ordem dos globs de scope é preservada — último-match-vence significa que reordenar é mudança semântica, não formatação | ✅ |
 | `embed [--model]` | embeddings locais offline: backend default `hashing-256` (FNV-1a feature hashing, 256 dims, L2), vetores em `rule_embedding`; `search --semantic` faz cosseno em Rust. Modelo ONNX local (fastembed) é evolução futura — escolha do modelo em aberto | ✅ backend hashing |
-| `dupes` | conflito semântico real entre regras de mesmo escopo | ⏳ pós-MVP v2 (heurístico, sem LLM) |
+| `dupes [--min-words]` | conflito potencial entre regras ativas: sobreposição de escopos (sonda bidirecional de padrões positivos como paths no motor do par) + tags/palavras de corpo compartilhadas; **heurístico, sem LLM** (princípio zero API) | ✅ v1 |
 | `stale --check` | `cordel stale`: falha (exit 1) se hash de origem divergiu do índice | ✅ |
 
 ### 8.3 Contratos de comportamento do `context`
@@ -439,7 +439,7 @@ Escopo deliberado: o cordel é a camada normativa curada. Não é memória, não
 
 ## 13. Escopo do MVP
 
-> **Status (2026-12-28): MVP e pós-MVP (ondas 1-3 + partes da 4) implementados e validados.** Todos os comandos das seções 8.1/8.2 estão funcionais em Rust, com 175 testes (unitários + round-trip do índice + e2e via `assert_cmd`), gate de cobertura de 95% linhas passando, clippy `-D warnings` limpo e workflow de CI (`ci.yml`). Comportamento verificado por dogfooding neste repositório: o acervo próprio (`docs/rules/` + `.cordel/config.toml`) é indexado, consultado (`context`, `list`, `search`, `search --semantic`), medido (`stats.jsonl` → `doctor`) e governado (`lint`, `stale`, `fmt`, `import` → `proposals.jsonl`, `propose`, `mirror` — cujo guard recusou sobrescrever o `AGENTS.md` humano do próprio repo). Restam na tabela e na seção 18: `dupes` v2, modelo ONNX de embeddings e as extensões da onda 4.
+> **Status (2026-12-28): MVP e pós-MVP implementados e validados.** Todos os comandos das seções 8.1/8.2 estão funcionais em Rust — incluindo `dupes` (v1 heurístico, sobreposição de escopos + tags/palavras) —, com 189 testes (unitários + round-trip do índice + e2e via `assert_cmd`), gate de cobertura de 95% linhas passando, clippy `-D warnings` limpo e workflow de CI (`ci.yml`). Comportamento verificado por dogfooding neste repositório: o acervo próprio (`docs/rules/` + `.cordel/config.toml`) é indexado, consultado (`context`, `list`, `search`, `search --semantic`), medido (`stats.jsonl` → `doctor`) e governado (`lint`, `stale`, `fmt`, `import` → `proposals.jsonl`, `propose`, `mirror` — cujo guard recusou sobrescrever o `AGENTS.md` humano do próprio repo). Restam na seção 18: modelo ONNX de embeddings e as extensões de onda 4 (v2s).
 
 ## Princípio transversal do pós-MVP: zero API externa
 
@@ -473,8 +473,7 @@ flowchart TD
 | OCR de imagens | | ✅ |
 | `cordel import` (moat legado → acervo, alta prioridade) | | ✅ |
 | Tokenizer Claude | heurística | ajuste empírico |
-| `fmt`, `propose`, `list`, `search`, `stale`, `mirror`, `embed` | | ✅ |
-| `dupes` | | ✅ (v2 heurístico) |
+| `fmt`, `propose`, `list`, `search`, `stale`, `mirror`, `embed`, `dupes` | | ✅ |
 
 O MVP fecha o argumento: "aqui está a injeção, aqui está o baseline, aqui está a economia". Estimativa de esforço: rebuild + context + lint em ~300–400 linhas de Rust.
 
@@ -553,8 +552,8 @@ Zeroize não libera memória mais cedo — zera o conteúdo no drop. O "quando l
 
 ## 18. Itens abertos
 
-- **`dupes` v2** — heurístico (mesmo escopo + sobreposição de tags/corpo), sem LLM (princípio zero API).
 - **Modelo ONNX de embeddings** — substituir o backend `hashing-256` por modelo local (fastembed-rs, ex. MiniLM); escolha do modelo (qualidade vs tamanho do pacote) em aberto. O download único via HuggingFace é rede no primeiro uso, não API em runtime; alternativa zero-rede é shippar o modelo no crate (~90 MB).
+- **`dupes` v2 (semântico)** — além da heurística v1 (escopos sobrepostos + tags/palavras), análise de conflito semântico real (allow vs deny na mesma célula de decisão) continua sem LLM, por tabela: comparar `md_row` de regras com escopos sobrepostos.
 - **Índice vetorial HNSW** — migrar o cosseno em Rust para VSS/HNSW do DuckDB quando o corpus crescer (hoje é consulta linear, suficiente para ~milhares de regras).
 - **`apply` de proposals** — bloqueado deliberadamente (decisão 4): o cordel nunca edita `.md` de regra; só se abrir a fronteira.
 - Comportamento de `extends` em cadeia (raiz + múltiplos filhos) — design mínimo decidido, detalhes adiados.

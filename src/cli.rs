@@ -42,6 +42,8 @@ pub enum Cmd {
     Propose(ProposeArgs),
     /// Compute local embeddings for all rules (offline, no external API).
     Embed(EmbedArgs),
+    /// Detect potential conflicts between overlapping active rules.
+    Dupes(DupesArgs),
 }
 
 #[derive(clap::Args, Debug)]
@@ -173,6 +175,13 @@ pub struct EmbedArgs {
     /// Embedding backend (default: local hashing-256, offline).
     #[arg(long)]
     pub model: Option<String>,
+}
+
+#[derive(clap::Args, Debug)]
+pub struct DupesArgs {
+    /// Minimum shared body words to report a conflict without shared tags.
+    #[arg(long, default_value = "2")]
+    pub min_words: usize,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq)]
