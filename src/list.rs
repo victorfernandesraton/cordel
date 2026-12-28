@@ -18,8 +18,9 @@ pub fn run(args: &ListArgs) -> Result<(), CordelError> {
         return Err(CordelError::IndexMissing);
     }
     let connection = index::open(&config.index_path)?;
-    let mut rules = index::load_rules(&connection)?;
+    let mut rules = index::load_rules(&connection, true)?;
     filter_by_kind(&connection, &mut rules, args.kind)?;
+    filter_by_class(&mut rules, &args.class);
     filter_by_tag(&mut rules, &args.tag);
     if let Some(scope) = &args.scope {
         filter_by_scope(&mut rules, scope, config.case_insensitive)?;
@@ -36,6 +37,13 @@ fn filter_by_tag(rules: &mut Vec<RuleRow>, tag: &Option<String>) {
                 .iter()
                 .any(|candidate| candidate.to_ascii_lowercase() == lowered)
         });
+    }
+}
+
+/// Class filter: rule (injectable) or reference (searchable only).
+fn filter_by_class(rules: &mut Vec<RuleRow>, class: &Option<String>) {
+    if let Some(class) = class {
+        rules.retain(|rule| rule.kind == *class);
     }
 }
 
@@ -121,6 +129,7 @@ mod tests {
             source_path: format!("docs/rules/{id}.md"),
             priority: "soft".to_string(),
             status: "active".to_string(),
+            kind: "rule".to_string(),
             tags: tags.iter().map(|tag| tag.to_string()).collect(),
             rationale: String::new(),
             body: String::new(),

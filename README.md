@@ -26,7 +26,7 @@ Princípio central: **os `.md` nunca são apagados**. Eles continuam sendo a fon
 
 ## Status
 
-MVP e pós-MVP implementados em Rust: `rebuild`, `context` (`--budget`/`--measure`/`--explain`/`--format`), `lint`, `count`, `list`, `search` (lexical + semântica local), `stale`, `mirror`, `fmt`, `doctor`, `import`, `propose` e `dupes` (heurístico, sobreposição de escopos + tags/palavras) — 189 testes, gate de cobertura de 95% (`cargo llvm-cov`), CI completo. O design completo — e o que resta no roadmap (embeddings ONNX locais, extensões de mermaid) — está em [`docs/design.md`](docs/design.md).
+MVP e pós-MVP implementados em Rust: `rebuild`, `context` (`--budget`/`--measure`/`--explain`/`--format`), `lint`, `count`, `list` (`--kind`/`--only`), `search` (lexical + semântica local), `stale`, `mirror`, `fmt`, `doctor`, `dupes` (heurístico), `propose` e **`import` v2** (varre o projeto inteiro fora de vendoring, infere `kind`/`priority`/tags/scope, proposals idempotentes) — 195 testes, gate de cobertura de 95% (`cargo llvm-cov`), CI completo. O design completo — e o que resta no roadmap (embeddings ONNX locais, extensões de v2) — está em [`docs/design.md`](docs/design.md).
 
 ## Uso (projetado)
 

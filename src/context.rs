@@ -62,7 +62,7 @@ fn execute(
         return Err(CordelError::IndexMissing);
     }
     let connection = index::open(&config.index_path)?;
-    let mut rules = index::load_rules(&connection)?;
+    let mut rules = index::load_rules(&connection, false)?;
 
     let counter = Counter::for_model(&config.default_model);
     let mut report = String::new();
@@ -351,7 +351,7 @@ fn sum_baseline(
         Ok(connection) => connection,
         Err(_) => return included.iter().map(|rule| rule.token_count).sum(),
     };
-    let all = match index::load_rules(&connection) {
+    let all = match index::load_rules(&connection, false) {
         Ok(all) => all,
         Err(_) => return included.iter().map(|rule| rule.token_count).sum(),
     };
@@ -385,6 +385,7 @@ mod tests {
             source_path: format!("docs/rules/{id}.md"),
             priority: priority.to_string(),
             status: "active".to_string(),
+            kind: "rule".to_string(),
             tags: vec![id.to_string()],
             rationale: id.to_string(),
             body: format!("body of {id}"),

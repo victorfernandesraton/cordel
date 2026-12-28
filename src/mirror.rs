@@ -18,7 +18,7 @@ pub fn run(args: &MirrorArgs) -> Result<(), CordelError> {
         return Err(CordelError::IndexMissing);
     }
     let connection = index::open(&config.index_path)?;
-    let rules = index::load_rules(&connection)?;
+    let rules = index::load_rules(&connection, false)?;
     let always: Vec<_> = rules.iter().filter(|rule| rule.scopes.is_empty()).collect();
 
     let target = config.repo_root.join("AGENTS.md");
@@ -59,7 +59,7 @@ pub fn render(rules: &[&index::RuleRow]) -> String {
     out.push_str("\n\n# Always-on rules\n\n");
     let mut count = 0usize;
     for rule in rules {
-        if !rule.scopes.is_empty() {
+        if !rule.scopes.is_empty() || rule.kind != "rule" {
             continue;
         }
         count += 1;
@@ -85,6 +85,7 @@ mod tests {
             source_path: format!("docs/rules/{id}.md"),
             priority: "soft".to_string(),
             status: "active".to_string(),
+            kind: "rule".to_string(),
             tags: vec![],
             rationale: String::new(),
             body: body.to_string(),

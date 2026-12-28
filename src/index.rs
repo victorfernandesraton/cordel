@@ -14,6 +14,7 @@ pub struct RuleRow {
     pub source_path: String,
     pub priority: String,
     pub status: String,
+    pub kind: String,
     pub tags: Vec<String>,
     pub rationale: String,
     pub body: String,
@@ -25,7 +26,7 @@ const DDL: &str = "
 CREATE TABLE IF NOT EXISTS source_file (path TEXT PRIMARY KEY, hash TEXT, mtime BIGINT);
 CREATE TABLE IF NOT EXISTS rule (
   id TEXT PRIMARY KEY, source_path TEXT, hash TEXT, priority TEXT,
-  status TEXT, tags TEXT, rationale TEXT, body TEXT, token_count INTEGER
+  status TEXT, kind TEXT, tags TEXT, rationale TEXT, body TEXT, token_count INTEGER
 );
 CREATE TABLE IF NOT EXISTS rule_scope (
   rule_id TEXT, pattern TEXT, is_negative BOOLEAN, order_idx INTEGER
@@ -54,13 +55,55 @@ CREATE TABLE IF NOT EXISTS rule_embedding (
 ";
 
 /// Open (and initialize) the index database.
+///
+/// The index is derived and disposable: when an existing file has an
+/// outdated schema (e.g. missing a column added later), all tables are
+/// dropped and recreated; `rebuild` repopulates them.
 pub fn open(path: &Path) -> Result<Connection, CordelError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let connection = Connection::open(path)?;
+    if schema_outdated(&connection)? {
+        connection.execute_batch(
+            "DROP TABLE IF EXISTS rule;
+             DROP TABLE IF EXISTS rule_scope;
+             DROP TABLE IF EXISTS md_table;
+             DROP TABLE IF EXISTS md_column;
+             DROP TABLE IF EXISTS md_row;
+             DROP TABLE IF EXISTS md_block;
+             DROP TABLE IF EXISTS md_block_node;
+             DROP TABLE IF EXISTS md_block_edge;
+             DROP TABLE IF EXISTS rule_embedding;
+             DROP TABLE IF EXISTS source_file;",
+        )?;
+    }
     connection.execute_batch(DDL)?;
     Ok(connection)
+}
+
+/// True when the `rule` table exists but lacks a required column.
+fn schema_outdated(connection: &Connection) -> Result<bool, CordelError> {
+    let exists = connection
+        .query_row(
+            "SELECT count(*) FROM duckdb_tables() WHERE table_name = 'rule'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|count| count > 0)
+        .unwrap_or(false);
+    if !exists {
+        return Ok(false);
+    }
+    let has_kind = connection
+        .query_row(
+            "SELECT count(*) FROM duckdb_columns() WHERE table_name = 'rule' AND column_name = 'kind'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|count| count > 0)
+        .unwrap_or(false);
+    Ok(!has_kind)
 }
 
 /// Truncate all derived tables for a clean rebuild.
@@ -87,6 +130,7 @@ pub struct RuleRecord {
     pub hash: String,
     pub priority: String,
     pub status: String,
+    pub kind: String,
     pub tags: Vec<String>,
     pub rationale: String,
     pub body: String,
@@ -103,8 +147,8 @@ pub fn insert_rule(
     images: &[crate::md::ImageData],
 ) -> Result<(), CordelError> {
     let mut statement = connection.prepare(
-        "INSERT INTO rule (id, source_path, hash, priority, status, tags, rationale, body, token_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO rule (id, source_path, hash, priority, status, kind, tags, rationale, body, token_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )?;
     statement.execute(duckdb::params![
         record.id,
@@ -112,6 +156,7 @@ pub fn insert_rule(
         record.hash,
         record.priority,
         record.status,
+        record.kind,
         serde_json::to_string(&record.tags).unwrap_or_else(|_| "[]".to_string()),
         record.rationale,
         record.body,
@@ -223,13 +268,24 @@ pub fn insert_rule(
     Ok(())
 }
 
-/// Load all injectable rules (status = active) with their scopes.
-pub fn load_rules(connection: &Connection) -> Result<Vec<RuleRow>, CordelError> {
-    let mut statement = connection.prepare(
-        "SELECT id, source_path, priority, status, tags, rationale, body, token_count
-         FROM rule WHERE status = 'active'
-         ORDER BY CASE WHEN priority = 'hard' THEN 0 ELSE 1 END, id",
-    )?;
+/// Load active rules; `include_reference` false keeps only injectable ones
+/// (kind = rule). Search/list/embed pass true: reference docs are
+/// searchable but never injected (design 18).
+pub fn load_rules(
+    connection: &Connection,
+    include_reference: bool,
+) -> Result<Vec<RuleRow>, CordelError> {
+    let kind_filter = if include_reference {
+        ""
+    } else {
+        " AND kind != 'reference'"
+    };
+    let sql = format!(
+        "SELECT id, source_path, priority, status, kind, tags, rationale, body, token_count
+         FROM rule WHERE status = 'active'{kind_filter}
+         ORDER BY CASE WHEN priority = 'hard' THEN 0 ELSE 1 END, id"
+    );
+    let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
@@ -239,13 +295,15 @@ pub fn load_rules(connection: &Connection) -> Result<Vec<RuleRow>, CordelError> 
             row.get::<_, String>(4)?,
             row.get::<_, String>(5)?,
             row.get::<_, String>(6)?,
-            row.get::<_, i64>(7)?,
+            row.get::<_, String>(7)?,
+            row.get::<_, i64>(8)?,
         ))
     })?;
 
     let mut rules = Vec::new();
     for row in rows {
-        let (id, source_path, priority, status, tags_json, rationale, body, token_count) = row?;
+        let (id, source_path, priority, status, kind, tags_json, rationale, body, token_count) =
+            row?;
         let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
         let scopes = load_scopes(connection, &id)?;
         rules.push(RuleRow {
@@ -253,6 +311,7 @@ pub fn load_rules(connection: &Connection) -> Result<Vec<RuleRow>, CordelError> 
             source_path,
             priority,
             status,
+            kind,
             tags,
             rationale,
             body,

@@ -8,7 +8,7 @@ use walkdir::WalkDir;
 use crate::cli;
 use crate::config::{self, Config};
 use crate::err::CordelError;
-use crate::frontmatter::{self, Frontmatter, Priority, Status};
+use crate::frontmatter::{self, Frontmatter, Kind, Priority, Status};
 use crate::index::{self, RuleRecord};
 use crate::md;
 use crate::scope::{self, Pattern};
@@ -68,6 +68,7 @@ fn rebuild(config: &Config) -> Result<(), CordelError> {
             hash: hash_content(&content),
             priority: priority_str(front.priority),
             status: status_str(front.status),
+            kind: kind_str(front.kind),
             tags: front.tags.clone(),
             rationale: front.rationale.clone(),
             body: body.trim().to_string(),
@@ -103,6 +104,13 @@ fn priority_str(priority: Priority) -> String {
     match priority {
         Priority::Hard => "hard".to_string(),
         Priority::Soft => "soft".to_string(),
+    }
+}
+
+fn kind_str(kind: Kind) -> String {
+    match kind {
+        Kind::Rule => "rule".to_string(),
+        Kind::Reference => "reference".to_string(),
     }
 }
 

@@ -13,7 +13,7 @@ pub fn run() -> Result<(), CordelError> {
         return Err(CordelError::IndexMissing);
     }
     let connection = index::open(&config.index_path)?;
-    let rules = index::load_rules(&connection)?;
+    let rules = index::load_rules(&connection, false)?;
     let mut stale = Vec::new();
 
     for rule in &rules {

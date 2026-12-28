@@ -146,7 +146,7 @@ pub fn run(args: &DupesArgs) -> Result<(), CordelError> {
         return Err(CordelError::IndexMissing);
     }
     let connection = index::open(&config.index_path)?;
-    let rules = index::load_rules(&connection)?;
+    let rules = index::load_rules(&connection, false)?;
     let conflicts = detect(&rules, config.case_insensitive, args.min_words);
     if conflicts.is_empty() {
         println!(
@@ -185,6 +185,7 @@ mod tests {
             source_path: format!("docs/rules/{id}.md"),
             priority: "soft".to_string(),
             status: "active".to_string(),
+            kind: "rule".to_string(),
             tags: tags.iter().map(|tag| tag.to_string()).collect(),
             rationale: String::new(),
             body: body.to_string(),

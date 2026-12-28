@@ -11,6 +11,7 @@ fn record(id: &str, scopes: &[&str]) -> RuleRecord {
         hash: "abc123".to_string(),
         priority: "hard".to_string(),
         status: "active".to_string(),
+        kind: "rule".to_string(),
         tags: vec!["auth".to_string()],
         rationale: "keep auth consistent".to_string(),
         body: "rule body".to_string(),
@@ -62,7 +63,7 @@ fn insert_and_load_rule_round_trip() {
     .expect("insert");
     index::insert_rule(&connection, &record("docs-rule", &[]), &[], &[], &[]).expect("insert");
 
-    let rules = index::load_rules(&connection).expect("load");
+    let rules = index::load_rules(&connection, true).expect("load");
     assert_eq!(rules.len(), 2);
 
     let auth = rules.iter().find(|rule| rule.id == "auth").expect("found");
@@ -83,7 +84,7 @@ fn load_rules_orders_hard_first() {
     soft.priority = "soft".to_string();
     index::insert_rule(&connection, &soft, &[], &[], &[]).expect("insert");
 
-    let rules = index::load_rules(&connection).expect("load");
+    let rules = index::load_rules(&connection, true).expect("load");
     assert_eq!(rules[0].priority, "hard");
     assert_eq!(rules[1].priority, "soft");
 }
@@ -97,7 +98,7 @@ fn reopen_is_idempotent_ddl() {
     drop(connection);
 
     let connection = index::open(&path).expect("open second");
-    let rules = index::load_rules(&connection).expect("load");
+    let rules = index::load_rules(&connection, true).expect("load");
     assert_eq!(rules.len(), 1);
 }
 

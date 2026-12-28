@@ -121,6 +121,9 @@ pub fn render_frontmatter(front: &Frontmatter, _preserve_order: bool) -> String 
     }
     out.push_str(&format!("priority: {}\n", priority_str(front.priority)));
     out.push_str(&format!("status: {}\n", status_str(front.status)));
+    if front.kind == crate::frontmatter::Kind::Reference {
+        out.push_str("kind: reference\n");
+    }
     if !front.rationale.is_empty() {
         out.push_str(&format!("rationale: {}\n", front.rationale));
     }
@@ -158,6 +161,7 @@ mod tests {
             tags: vec!["auth".to_string()],
             priority: Priority::Hard,
             status: Status::Active,
+            kind: crate::frontmatter::Kind::Rule,
             rationale: "why".to_string(),
         }
     }

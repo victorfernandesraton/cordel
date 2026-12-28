@@ -27,6 +27,7 @@ pub struct Config {
     pub lint_exclude: Vec<String>,
     pub fail_on_warning: bool,
     pub allow_targets: Vec<String>,
+    pub import_exclude: Vec<String>,
     pub default_model: String,
 }
 
@@ -111,6 +112,7 @@ fn resolve(file: &ConfigFile, config_path: PathBuf) -> Result<Config, CordelErro
     let context = file.context.clone().unwrap_or_default();
     let lint = file.lint.clone().unwrap_or_default();
     let propose = file.propose.clone().unwrap_or_default();
+    let import = file.import.clone().unwrap_or_default();
     let tokens = file.tokens.clone().unwrap_or_default();
 
     Ok(Config {
@@ -164,6 +166,11 @@ fn resolve(file: &ConfigFile, config_path: PathBuf) -> Result<Config, CordelErro
                 .allow_targets
                 .map(OneOrMany::into_vec)
                 .unwrap_or_default(),
+            &repo_root,
+            &workspace,
+        ),
+        import_exclude: interpolate_list(
+            import.exclude.map(OneOrMany::into_vec).unwrap_or_default(),
             &repo_root,
             &workspace,
         ),
@@ -267,6 +274,7 @@ struct ConfigFile {
     context: Option<ContextSection>,
     lint: Option<LintSection>,
     propose: Option<ProposeSection>,
+    import: Option<ImportSection>,
     tokens: Option<TokensSection>,
 }
 
@@ -312,6 +320,12 @@ struct LintSection {
 #[serde(default)]
 struct ProposeSection {
     allow_targets: Option<OneOrMany>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct ImportSection {
+    exclude: Option<OneOrMany>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

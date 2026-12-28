@@ -191,6 +191,7 @@ mod tests {
             lint_exclude: vec![],
             fail_on_warning: false,
             allow_targets: vec!["docs/rules/**".to_string()],
+            import_exclude: vec![],
             default_model: "gpt-4o".to_string(),
         };
         assert!(check_allow_targets(&config, "docs/rules/ok.md").is_ok());

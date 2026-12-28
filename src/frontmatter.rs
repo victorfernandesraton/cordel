@@ -10,6 +10,7 @@ pub struct Frontmatter {
     pub tags: Vec<String>,
     pub priority: Priority,
     pub status: Status,
+    pub kind: Kind,
     pub rationale: String,
 }
 
@@ -26,6 +27,14 @@ pub enum Status {
     Proposal,
 }
 
+/// What the rule is for (design 18): `rule` is injectable, `reference` is
+/// only searchable — specs/runbooks never pollute the injection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Rule,
+    Reference,
+}
+
 /// Raw frontmatter as written in the file (fields optional at this stage).
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +45,7 @@ struct Raw {
     tags: Option<OneOrMany>,
     priority: Option<String>,
     status: Option<String>,
+    kind: Option<String>,
     rationale: Option<String>,
 }
 
@@ -110,6 +120,16 @@ pub fn parse(yaml: &str, require_fields: &[String]) -> Result<Frontmatter, Strin
         }
         Some(text) => parse_status(text)?,
     };
+    let kind = match fields.kind.as_deref() {
+        None => Kind::Rule,
+        Some("rule") => Kind::Rule,
+        Some("reference") => Kind::Reference,
+        Some(other) => {
+            return Err(format!(
+                "invalid kind `{other}` (expected rule | reference)"
+            ))
+        }
+    };
     let rationale = match &fields.rationale {
         None => {
             require_absent("rationale", require_fields)?;
@@ -123,6 +143,7 @@ pub fn parse(yaml: &str, require_fields: &[String]) -> Result<Frontmatter, Strin
         tags,
         priority,
         status,
+        kind,
         rationale,
     })
 }
@@ -230,6 +251,18 @@ mod tests {
     fn invalid_status_fails() {
         let yaml = "id: a\nstatus: archived\n";
         assert!(parse(yaml, &[]).is_err());
+    }
+
+    #[test]
+    fn kind_field_parses_both_values() {
+        let front = parse("id: a\nkind: reference\n", &[]).expect("valid");
+        assert_eq!(front.kind, Kind::Reference);
+        let front = parse("id: a\nkind: rule\n", &[]).expect("valid");
+        assert_eq!(front.kind, Kind::Rule);
+        assert!(parse("id: a\nkind: bogus\n", &[]).is_err());
+        // default when absent
+        let front = parse("id: a\n", &[]).expect("valid");
+        assert_eq!(front.kind, Kind::Rule);
     }
 
     #[test]

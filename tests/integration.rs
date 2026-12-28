@@ -925,7 +925,7 @@ fn import_skips_ids_already_in_corpus() {
         .args(["import", "CLAUDE.md"])
         .assert()
         .success()
-        .stdout(contains("1 duplicate(s) skipped"));
+        .stdout(contains("(1 duplicate(s), 0 in corpus, 0 skipped)"));
 }
 
 #[test]
@@ -1057,4 +1057,153 @@ fn dupes_fails_without_index() {
         .assert()
         .code(1)
         .stderr(contains("index missing"));
+}
+
+// ---------- import v2: whole-repo scan, vendoring, heuristics ----------
+
+#[test]
+fn import_scans_whole_repo_excluding_vendoring() {
+    let dir = setup_project();
+    std::fs::create_dir_all(dir.path().join("node_modules/pkg")).expect("mkdir");
+    std::fs::write(
+        dir.path().join("node_modules/pkg/README.md"),
+        "## Vendored\nvendored readme content\n",
+    )
+    .expect("write");
+    std::fs::create_dir_all(dir.path().join("docs/specs")).expect("mkdir");
+    std::fs::write(
+        dir.path().join("docs/specs/auth-spec.md"),
+        "## Auth Spec\nthe auth module handles token verification\n",
+    )
+    .expect("write");
+    std::fs::create_dir_all(dir.path().join("docs/adr")).expect("mkdir");
+    std::fs::write(
+        dir.path().join("docs/adr/ADR-001.md"),
+        "## ADR 001: nunca commitar .env\nsecrets nunca entram no repositorio\n",
+    )
+    .expect("write");
+    std::fs::write(dir.path().join("LICENSE.md"), "license text\n").expect("write");
+
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["import"])
+        .assert()
+        .success()
+        .stdout(contains("scanned 4 file(s)"))
+        .stdout(contains("2 candidate(s)"))
+        .stdout(contains("never writes to the corpus"));
+
+    let proposals =
+        std::fs::read_to_string(dir.path().join(".cordel/proposals.jsonl")).expect("proposals");
+    assert!(proposals.contains("\"kind\":\"rule\""));
+    assert!(proposals.contains("\"priority\":\"hard\""));
+    assert!(proposals.contains("adr-001-nunca-commitar-env"));
+    assert!(proposals.contains("\"kind\":\"reference\""));
+    assert!(!proposals.contains("vendored readme"));
+    assert!(!proposals.contains("license text"));
+}
+
+#[test]
+fn reference_rules_are_searchable_but_never_injected() {
+    let dir = setup_project();
+    std::fs::write(
+        dir.path().join("docs/rules/legacy-spec.md"),
+        "---\nid: legacy-auth-spec\nkind: reference\ntags: [spec]\npriority: soft\nstatus: active\nrationale: spec material, search only\n---\n\nSpec body about token verification.\n",
+    )
+    .expect("write");
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["context", "token", "--path", "src/api/mod.py"])
+        .assert()
+        .success()
+        .stdout(contains("legacy-auth-spec").not());
+
+    bin()
+        .current_dir(dir.path())
+        .args(["search", "verification"])
+        .assert()
+        .success()
+        .stdout(contains("legacy-auth-spec"));
+
+    bin()
+        .current_dir(dir.path())
+        .args(["list", "--only", "reference"])
+        .assert()
+        .success()
+        .stdout(contains("legacy-auth-spec"));
+    bin()
+        .current_dir(dir.path())
+        .args(["list", "--only", "rule"])
+        .assert()
+        .success()
+        .stdout(contains("legacy-auth-spec").not());
+
+    bin()
+        .current_dir(dir.path())
+        .args(["embed"])
+        .assert()
+        .success()
+        .stdout(contains("3 rule(s) vectorized"));
+}
+
+#[test]
+fn import_skips_files_already_in_corpus() {
+    let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    bin()
+        .current_dir(dir.path())
+        .args(["import"])
+        .assert()
+        .success()
+        .stdout(contains("2 in corpus"))
+        .stdout(contains("0 candidate(s)"));
+}
+
+#[test]
+fn import_target_glob_and_dir_still_work() {
+    let dir = setup_project();
+    std::fs::create_dir_all(dir.path().join("docs/specs")).expect("mkdir");
+    std::fs::write(
+        dir.path().join("docs/specs/export-spec.md"),
+        "## Export Spec\nexport flow description\n",
+    )
+    .expect("write");
+
+    bin()
+        .current_dir(dir.path())
+        .args(["import", "docs/specs/"])
+        .assert()
+        .success()
+        .stdout(contains("scanned 1 file(s)"));
+
+    bin()
+        .current_dir(dir.path())
+        .args(["import", "docs/specs/*.md"])
+        .assert()
+        .success()
+        .stdout(contains("scanned 1 file(s)"));
+
+    bin()
+        .current_dir(dir.path())
+        .args(["import", "docs/nothing/"])
+        .assert()
+        .code(1)
+        .stderr(contains("no markdown found"));
 }

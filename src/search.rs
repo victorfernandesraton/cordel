@@ -49,7 +49,7 @@ fn lexical(query: &str, connection: &duckdb::Connection) -> Result<(), CordelErr
         println!("query has no searchable words");
         return Ok(());
     }
-    let mut rules = index::load_rules(connection)?;
+    let mut rules = index::load_rules(connection, true)?;
     rules.retain(|rule| score_rule(rule, &words) > 0);
     rules.sort_by(|a, b| {
         score_rule(b, &words)
@@ -89,7 +89,7 @@ fn semantic(query: &str, connection: &duckdb::Connection) -> Result<(), CordelEr
     }
     let query_vector = embed::hashing_vector(query);
     let mut ranked: Vec<(String, String, f32)> = Vec::new();
-    let rules = index::load_rules(connection)?;
+    let rules = index::load_rules(connection, true)?;
     for embedding in &embeddings {
         let similarity = embed::cosine(&query_vector, &embedding.vector);
         if let Some(rule) = rules.iter().find(|rule| rule.id == embedding.rule_id) {
@@ -119,6 +119,7 @@ mod tests {
             source_path: format!("docs/rules/{id}.md"),
             priority: "soft".to_string(),
             status: "active".to_string(),
+            kind: "rule".to_string(),
             tags: tags.iter().map(|tag| tag.to_string()).collect(),
             rationale: String::new(),
             body: body.to_string(),

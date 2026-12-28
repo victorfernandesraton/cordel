@@ -80,7 +80,7 @@ pub fn run(args: &EmbedArgs) -> Result<(), CordelError> {
     }
     let model = validate_model(args.model.as_deref().unwrap_or(DEFAULT_MODEL))?;
     let connection = index::open(&config.index_path)?;
-    let rules = index::load_rules(&connection)?;
+    let rules = index::load_rules(&connection, true)?;
     let mut embedded = 0usize;
     for rule in &rules {
         let text = format!("{} {} {}", rule.id, rule.tags.join(" "), rule.body);

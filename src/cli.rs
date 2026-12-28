@@ -110,6 +110,9 @@ pub struct ListArgs {
     /// Only rules carrying this kind of artifact.
     #[arg(long, value_enum)]
     pub kind: Option<Kind>,
+    /// Only this frontmatter class: rule (injectable) or reference.
+    #[arg(long = "only")]
+    pub class: Option<String>,
 }
 
 #[derive(clap::Args, Debug)]
@@ -147,8 +150,9 @@ pub struct DoctorArgs {
 
 #[derive(clap::Args, Debug)]
 pub struct ImportArgs {
-    /// Legacy file to slice (CLAUDE.md, AGENTS.md, .cursorrules or any md).
-    pub file: String,
+    /// Legacy target: file, directory or glob. Without it, imports every
+    /// project .md outside vendoring/noise.
+    pub file: Option<String>,
 }
 
 #[derive(clap::Args, Debug)]

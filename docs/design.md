@@ -82,6 +82,7 @@ rationale: "porquê da regra (o que hoje fica num parágrafo solto)"
 Campos obrigatórios (configurável em `lint.require_fields`): `id`, `scope`, `tags`, `priority`, `status`, `rationale`.
 
 - Sem `scope` → aplica sempre.
+- `kind` define a classe: `rule` (injetável, default quando ausente) ou `reference` — **buscável, nunca injetado** (specs/runbooks ficam no índice para `search`/`list --only reference` sem poluir o contexto).
 - `status: deprecated` → sai da injeção, fica no acervo para histórico.
 - `priority` ordena apresentação e a truncagem por budget; `hard` nunca é truncado.
 
@@ -303,7 +304,7 @@ Resolve raiz primeiro, filho depois. `dirs += [...]` acrescenta. Para o MVP, sob
 
 | Comando | Papel | Status |
 |---|---|---|
-| `import` | **alta prioridade** — fatia moats legados (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`) por heading, sugere escopo de paths citados no texto, grava em `proposals.jsonl` para revisão humana; nunca escreve no acervo | ✅ heurístico, zero API |
+| `import` | **alta prioridade** — sem args, **varre o projeto inteiro** (todo `.md` fora de vendoring: `node_modules`, `vendor`, `target`, `dist`, `build`, `coverage`, `.git`, `.cordel`, `.github`, `LICENSE*`, `CHANGELOG*` + `rules.ignore` + `[import] exclude` + herança `.gitignore`); `import <arquivo\|dir\|glob>` continua disponível. Heurísticas v2: fatia por heading, **`kind` inferido** (ADR/decisão → `rule`, specs/rfc/runbook → `reference`), **prioridade inferida** (nunca/proibido/decision/must → `hard`), tags do heading + conteúdo (sem stopwords), scope sugerido de paths citados + palavras do heading validadas contra dirs reais de `src/` (nunca órfão), fonte com frontmatter → proposal 1:1, dedupe contra índice **e contra proposals anteriores (idempotente)**. Saída em `proposals.jsonl` para revisão humana; nunca escreve no acervo | ✅ v2, zero API |
 | `propose` | proposta de regra nova em `.cordel/proposals.jsonl` (id kebab-case, `propose.allow_targets` restritivo, corpo por `--file` ou stdin); revisão humana obrigatória | ✅ |
 | `list --scope <path\|glob> [--tag] [--kind rule\|table\|diagram\|image]` | regras e blocos que aplicam ao path (inverso do `context`, mesmo motor); `--kind` consulta artefatos no índice | ✅ |
 | `search <query> [--semantic]` | busca lexical (regras + md_row + md_block) rankeada por hits; `--semantic` usa embeddings locais com cosseno em Rust | ✅ lexical; semântica com `hashing-256` |
@@ -439,7 +440,7 @@ Escopo deliberado: o cordel é a camada normativa curada. Não é memória, não
 
 ## 13. Escopo do MVP
 
-> **Status (2026-12-28): MVP e pós-MVP implementados e validados.** Todos os comandos das seções 8.1/8.2 estão funcionais em Rust — incluindo `dupes` (v1 heurístico, sobreposição de escopos + tags/palavras) —, com 189 testes (unitários + round-trip do índice + e2e via `assert_cmd`), gate de cobertura de 95% linhas passando, clippy `-D warnings` limpo e workflow de CI (`ci.yml`). Comportamento verificado por dogfooding neste repositório: o acervo próprio (`docs/rules/` + `.cordel/config.toml`) é indexado, consultado (`context`, `list`, `search`, `search --semantic`), medido (`stats.jsonl` → `doctor`) e governado (`lint`, `stale`, `fmt`, `import` → `proposals.jsonl`, `propose`, `mirror` — cujo guard recusou sobrescrever o `AGENTS.md` humano do próprio repo). Restam na seção 18: modelo ONNX de embeddings e as extensões de onda 4 (v2s).
+> **Status (2026-12-28): MVP e pós-MVP implementados e validados — incluindo import v2 (scan do repo inteiro com exclusões de vendoring, heurísticas de kind/priority/tags/scope) e o campo `kind: rule\|reference` (reference é buscável, nunca injetado).** Todos os comandos das seções 8.1/8.2 estão funcionais em Rust, com 195 testes (unitários + round-trip do índice + e2e via `assert_cmd`), gate de cobertura de 95% linhas passando, clippy `-D warnings` limpo e workflow de CI (`ci.yml`). O índice DuckDB tem self-heal de schema (recria as tabelas quando uma coluna nova é adicionada — o índice é derivado e descartável por princípio). Comportamento verificado por dogfooding neste repositório: `import` scanovou 5 `.md` e gerou 33 proposals idempotentes (re-execução = 0 novas). Restam na seção 18: modelo ONNX de embeddings e extensões de v2.
 
 ## Princípio transversal do pós-MVP: zero API externa
 
@@ -553,10 +554,11 @@ Zeroize não libera memória mais cedo — zera o conteúdo no drop. O "quando l
 ## 18. Itens abertos
 
 - **Modelo ONNX de embeddings** — substituir o backend `hashing-256` por modelo local (fastembed-rs, ex. MiniLM); escolha do modelo (qualidade vs tamanho do pacote) em aberto. O download único via HuggingFace é rede no primeiro uso, não API em runtime; alternativa zero-rede é shippar o modelo no crate (~90 MB).
-- **`dupes` v2 (semântico)** — além da heurística v1 (escopos sobrepostos + tags/palavras), análise de conflito semântico real (allow vs deny na mesma célula de decisão) continua sem LLM, por tabela: comparar `md_row` de regras com escopos sobrepostos.
+- **`dupes` v2 (semântico)** — além da heurística v1, análise de conflito semântico real (allow vs deny na mesma célula de decisão) continua sem LLM, por tabela: comparar `md_row` de regras com escopos sobrepostos.
 - **Índice vetorial HNSW** — migrar o cosseno em Rust para VSS/HNSW do DuckDB quando o corpus crescer (hoje é consulta linear, suficiente para ~milhares de regras).
 - **`apply` de proposals** — bloqueado deliberadamente (decisão 4): o cordel nunca edita `.md` de regra; só se abrir a fronteira.
 - Comportamento de `extends` em cadeia (raiz + múltiplos filhos) — design mínimo decidido, detalhes adiados.
 - Cobertura de ramos de erro do índice (`index.rs`): erros de DB em runtime exigem falha simulada; gate global de 95% segue passando.
 - OCR de imagens (texto dentro de capturas/diagramas rasterizados) — sem ele, imagens são buscáveis só por alt/caption.
 - Nós/arestas de mermaid v2 — além de `flowchart/graph` (subgraph, estilos, clusters).
+- **Heurísticas de import v2.1** — deteção de idioma dos stopwords (hoje lista fixa EN+PT), slicing por heading de nível 3 (`###`), ranking de proposals por afinidade com o repo.
