@@ -29,7 +29,9 @@ fn cargo_toml_declares_static_bundling() {
         .and_then(toml::Value::as_array)
         .expect("duckdb features array");
     assert!(
-        features.iter().any(|feature| feature.as_str() == Some("bundled")),
+        features
+            .iter()
+            .any(|feature| feature.as_str() == Some("bundled")),
         "duckdb must declare the `bundled` feature: without it the default \
          `download-lib` links libduckdb.so dynamically and the installed CLI \
          fails with 'libduckdb.so: cannot open shared object file'"
