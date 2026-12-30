@@ -62,6 +62,29 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_TOKEN }}
 
+      # Distribution regression guard: install the published crate in a
+      # clean environment and assert the binary is self-contained.
+      # Regression covered: libduckdb-sys >= 1.20001 links libduckdb.so
+      # dynamically by default (download-lib); tests and cargo run pass
+      # while the installed CLI breaks at runtime.
+      - name: Verify installed CLI is self-contained
+        if: steps.already_published.outputs.skip != 'true'
+        run: |
+          cargo install cordel-cli --version "${GITHUB_REF_NAME#v}" --locked
+          BIN="$(which cordel)"
+          echo "installed binary: $BIN"
+          cordel --version
+          if ldd "$BIN" | grep -q "not found"; then
+            ldd "$BIN"
+            echo "unresolved shared libraries in the installed CLI"
+            exit 1
+          fi
+          if ldd "$BIN" | grep -qi "duckdb"; then
+            ldd "$BIN"
+            echo "dynamic libduckdb dependency detected — bundling regressed"
+            exit 1
+          fi
+
       - name: Create GitHub release
         run: gh release create "$GITHUB_REF_NAME" --generate-notes
         env:

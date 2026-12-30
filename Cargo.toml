@@ -30,7 +30,11 @@ serde_yaml = "0.9"
 globset = "0.4"
 walkdir = "2"
 sha2 = "0.10"
-duckdb = "1"
+# Static bundling: the default features of libduckdb-sys >= 1.20001 link a
+# prebuilt shared libduckdb.so (download-lib), which breaks `cargo install`
+# at runtime ("libduckdb.so: cannot open shared object file"). Bundling
+# compiles DuckDB into the binary — self-contained CLI, no runtime .so.
+duckdb = { version = "1", default-features = false, features = ["bundled"] }
 pulldown-cmark = "0.13"
 tiktoken-rs = "0.6"
 zeroize = "1"
