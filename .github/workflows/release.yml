@@ -1,0 +1,68 @@
+name: release
+
+# Publishes to crates.io when a v* tag is pushed, then creates the
+# GitHub release. The tag version must match Cargo.toml.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt, llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      # full gate before publishing: nothing reaches crates.io red
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --tests -- -D warnings
+      - name: Tests with coverage gate (95% lines)
+        run: cargo llvm-cov --fail-under-lines 95
+
+      - name: Verify tag matches crate version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          CARGO_VERSION="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+          if [ "$TAG" != "$CARGO_VERSION" ]; then
+            echo "tag v$TAG != Cargo.toml version $CARGO_VERSION"
+            exit 1
+          fi
+
+      - name: Skip publish when version already on crates.io
+        id: already_published
+        run: |
+          STATUS="$(curl -s -o /dev/null -w '%{http_code}' \
+            -A "cordel-release-workflow (github-actions)" \
+            "https://crates.io/api/v1/crates/cordel-cli/${GITHUB_REF_NAME#v}")"
+          if [ "$STATUS" = "200" ]; then
+            echo "version ${GITHUB_REF_NAME#v} already published on crates.io"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to crates.io
+        if: steps.already_published.outputs.skip != 'true'
+        run: cargo publish --token "${{ secrets.CARGO_TOKEN }}"
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_TOKEN }}
+
+      - name: Create GitHub release
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
