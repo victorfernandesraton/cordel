@@ -10,23 +10,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # fast feedback: formatting and lints
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --tests -- -D warnings
+
+  # heavy gate: tests with the 95% line coverage threshold
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt, llvm-tools-preview
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
-      - name: Format
-        run: cargo fmt --check
-      - name: Clippy
-        run: cargo clippy --tests -- -D warnings
-      - name: Tests with coverage gate (95% lines)
-        run: cargo llvm-cov --fail-under-lines 95
-      - name: Security audit
-        uses: taiki-e/install-action@cargo-audit
-        if: always()
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo llvm-cov --fail-under-lines 95
+
+  # supply-chain audit runs alongside, not after
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@cargo-audit
       - run: cargo audit
-        if: always()
