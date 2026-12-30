@@ -4,6 +4,13 @@ version = "0.1.0"
 edition = "2021"
 description = "Normative corpus CLI for AI agents: scope-based selective injection of .md rules with token measurement"
 license = "GPL-3.0-or-later"
+authors = ["Victor Raton <43411882+victorfernandesraton@users.noreply.github.com>"]
+repository = "https://github.com/victorfernandesraton/cordel"
+readme = "README.md"
+keywords = ["cli", "agents", "llm", "rules", "context"]
+categories = ["command-line-utilities", "development-tools", "database"]
+default-run = "cordel"
+exclude = ["/.cordel/**"]
 
 [lib]
 name = "cordel_cli"
