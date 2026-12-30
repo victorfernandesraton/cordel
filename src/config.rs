@@ -31,17 +31,40 @@ pub struct Config {
     pub default_model: String,
 }
 
-/// Find `.cordel/config.toml` walking up from `start`.
+/// Find the config file walking up from `start`.
+///
+/// Two valid locations per level (design 7): `cordel.toml` at the repo
+/// root wins over `.cordel/config.toml` when both exist — a visible file
+/// is an explicit choice. State always lives in `.cordel/`.
 pub fn discover(start: &Path) -> Option<PathBuf> {
     let mut current = Some(start.to_path_buf());
     while let Some(dir) = current {
-        let candidate = dir.join(".cordel").join("config.toml");
-        if candidate.is_file() {
-            return Some(candidate);
+        let root_config = dir.join("cordel.toml");
+        if root_config.is_file() {
+            return Some(root_config);
+        }
+        let nested = dir.join(".cordel").join("config.toml");
+        if nested.is_file() {
+            return Some(nested);
         }
         current = dir.parent().map(Path::to_path_buf);
     }
     None
+}
+
+/// True when both config locations exist at the same level (lint warns).
+pub fn duplicated_at(config_path: &Path) -> bool {
+    let Some(dir) = config_path.parent() else {
+        return false;
+    };
+    let is_root = config_path.file_name() == Some(std::ffi::OsStr::new("cordel.toml"));
+    let root = dir.join("cordel.toml");
+    let nested = dir.join(".cordel").join("config.toml");
+    if is_root {
+        nested.is_file()
+    } else {
+        root.is_file()
+    }
 }
 
 /// Load and resolve the config walking up from the current directory.
@@ -56,12 +79,22 @@ pub fn load() -> Result<Config, CordelError> {
 fn resolve(file: &ConfigFile, config_path: PathBuf) -> Result<Config, CordelError> {
     let config_dir = config_path
         .parent()
-        .and_then(Path::parent)
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
+    // root cordel.toml: parent is already the repo root; nested
+    // .cordel/config.toml: two parents up
     let repo_root = match &file.repo {
         Some(repo) => config_dir.join(repo.root.as_deref().unwrap_or(".").trim_start_matches("./")),
-        None => config_dir,
+        None => {
+            if config_path.file_name() == Some(std::ffi::OsStr::new("cordel.toml")) {
+                config_dir
+            } else {
+                config_dir
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or(config_dir)
+            }
+        }
     };
     let workspace = std::env::var("CORDEL_WORKSPACE")
         .unwrap_or_else(|_| repo_root.to_string_lossy().to_string());
@@ -97,7 +130,7 @@ fn resolve(file: &ConfigFile, config_path: PathBuf) -> Result<Config, CordelErro
             }
             values
         }
-        None => vec!["docs/rules/**/*.md".to_string()],
+        None => vec!["**/*.md".to_string()],
     };
     let ignore = interpolate_list(
         rules
@@ -474,11 +507,52 @@ mod tests {
     }
 
     #[test]
+    fn root_cordel_toml_repo_root_is_its_own_dir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = write_config(dir.path(), ""); // nested .cordel/config.toml
+        let file: ConfigFile = toml::from_str("").expect("toml");
+        let config = resolve(&file, path).expect("resolve");
+        assert_eq!(config.repo_root, dir.path());
+
+        // root cordel.toml: one parent only (regression: parent-of-parent
+        // used to escape the repo)
+        let root_path = dir.path().join("cordel.toml");
+        std::fs::write(&root_path, "").expect("write");
+        let file: ConfigFile = toml::from_str("").expect("toml");
+        let config = resolve(&file, root_path).expect("resolve");
+        assert_eq!(config.repo_root, dir.path());
+        assert!(config.index_path.starts_with(dir.path()));
+    }
+
+    #[test]
     fn default_dirs_apply_when_unspecified() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = write_config(dir.path(), "");
         let file: ConfigFile = toml::from_str("").expect("toml");
         let config = resolve(&file, path).expect("resolve");
-        assert_eq!(config.rules_dirs, vec!["docs/rules/**/*.md".to_string()]);
+        assert_eq!(config.rules_dirs, vec!["**/*.md".to_string()]);
+    }
+
+    #[test]
+    fn discover_prefers_root_cordel_toml() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("cordel.toml"), "").expect("write");
+        let nested = dir.path().join(".cordel/config.toml");
+        std::fs::create_dir_all(nested.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&nested, "").expect("write");
+        let found = discover(dir.path()).expect("found");
+        assert!(found.ends_with("cordel.toml"));
+        assert!(duplicated_at(&found), "both present at same level");
+    }
+
+    #[test]
+    fn discover_falls_back_to_nested_config() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let nested = dir.path().join(".cordel/config.toml");
+        std::fs::create_dir_all(nested.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&nested, "").expect("write");
+        let found = discover(dir.path()).expect("found");
+        assert!(found.ends_with("config.toml"));
+        assert!(!duplicated_at(&found));
     }
 }

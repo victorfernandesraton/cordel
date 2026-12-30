@@ -14,12 +14,14 @@ pub mod embed;
 pub mod err;
 pub mod fmtcmd;
 pub mod frontmatter;
-pub mod import;
 pub mod index;
+pub mod init;
 pub mod lint;
 pub mod list;
 pub mod md;
+pub mod mine;
 pub mod mirror;
+pub mod proposals;
 pub mod propose;
 pub mod rebuild;
 pub mod scope;
@@ -60,10 +62,11 @@ pub fn run(cli: cli::Cli) -> ExitCode {
         cli::Cmd::Mirror(args) => result_code(mirror::run(&args)),
         cli::Cmd::Fmt(args) => result_code(fmtcmd::run(&args)),
         cli::Cmd::Doctor(args) => result_code(doctor::run(&args)),
-        cli::Cmd::Import(args) => result_code(import::run(&args)),
         cli::Cmd::Propose(args) => result_code(propose::run(&args)),
         cli::Cmd::Embed(args) => result_code(embed::run(&args)),
         cli::Cmd::Dupes(args) => result_code(dupes::run(&args)),
+        cli::Cmd::Init(args) => result_code(init::run(&args)),
+        cli::Cmd::Mine(args) => result_code(mine::run(&args)),
     };
     ExitCode::from(code as u8)
 }

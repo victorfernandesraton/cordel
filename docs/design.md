@@ -1,3 +1,14 @@
+---
+id: cordel-design-reference
+scope:
+  - docs/**
+tags: [design, reference]
+priority: soft
+status: active
+kind: reference
+rationale: the canonical design doc is searchable material, never injected whole
+---
+
 # cordel — Documento de Design
 
 > CLI em Rust que permite a agentes de IA ler e gerenciar o acervo normativo de um projeto (regras, convenções, tabelas de decisão em `.md`) via índice embutido com injeção seletiva por escopo.
@@ -214,7 +225,9 @@ para cada regra com scope:
 
 ## 7. config.toml
 
-Arquivo: `.cordel/config.toml`. Princípios: todo campo de path aceita string **ou** lista (single é açúcar para lista de um); globs em todos os campos de path, com a mesma sintaxe do frontmatter; paths relativos à raiz do repo.
+Arquivo em **dois locais válidos** (design v0.1.1): `cordel.toml` na raiz do repo (preferido — arquivo visível é escolha explícita) ou `.cordel/config.toml` (encapsulado). Precedência em duplicação: `cordel.toml` vence, e o `lint --config` **avisa** sobre a duplicação. O estado derivado (índice, cache, proposals, stats) vive sempre em `.cordel/`. Princípios: todo campo de path aceita string **ou** lista (single é açúcar para lista de um); globs em todos os campos de path, com a mesma sintaxe do frontmatter; paths relativos à raiz do repo.
+
+**Filosofia frontmatter-first (v0.1.1)**: o default de `rules.dirs` é `["**/*.md"]` — **qualquer `.md` com frontmatter válido é uma regra, onde quer que viva**; arquivos sem frontmatter são skipados pelo rebuild. Não existe "pasta de rules" prescrita. As exclusões de vendoring vêm do **próprio `.gitignore` do projeto** (respeitado pelo motor via crate `ignore` do ripgrep: gitignore + hidden dirs), não de listas hardcoded; `rules.ignore` continua como filtro extra do usuário.
 
 ```toml
 # .cordel/config.toml
@@ -295,18 +308,20 @@ Resolve raiz primeiro, filho depois. `dirs += [...]` acrescenta. Para o MVP, sob
 
 | Comando | Contrato |
 |---|---|
-| `cordel rebuild [--list]` | expande `rules.dirs` (gitignore-style), parseia frontmatter e tabelas, indexa no DuckDB com hash/mtime por arquivo; pré-calcula `token_count` de cada regra; grava globs em `rule_scope`. `--list` mostra o que expandiu |
+| `cordel rebuild [--list]` | expande `rules.dirs` (gitignore-respecting), parseia frontmatter e tabelas, indexa no DuckDB com hash/mtime por arquivo; pré-calcula `token_count` de cada regra; grava globs em `rule_scope`. **Também faz refresh de proposals** (candidates novos entram em `proposals.jsonl`, idempotente). `--list` mostra o que expandiu |
 | `cordel context "<task>" [--path X]... [--budget N] [--measure] [--explain] [--format text\|md\|json]` | injeta só regras aplicáveis no stdout (formato `col=val`); relatórios no **stderr** |
-| `cordel lint [--config] [--strict]` | valida config (padrões sem match, exclusões suspeitas), escopos vazios/órfãos/absolutos, campos obrigatórios |
+| `cordel lint [--config] [--strict]` | valida config (padrões sem match, exclusões suspeitas, **config duplicada**), escopos vazios/órfãos/absolutos, campos obrigatórios |
 | `cordel count <arquivo\|->` | conta tokens de um texto (stdin com `-`) |
 
-### 8.2 Pós-MVP (implementado em 2026-12-28, salvo indicado)
+### 8.2 Pós-MVP (implementado, salvo indicado)
 
 | Comando | Papel | Status |
 |---|---|---|
-| `import` | **alta prioridade** — sem args, **varre o projeto inteiro** (todo `.md` fora de vendoring: `node_modules`, `vendor`, `target`, `dist`, `build`, `coverage`, `.git`, `.cordel`, `.github`, `LICENSE*`, `CHANGELOG*` + `rules.ignore` + `[import] exclude` + herança `.gitignore`); `import <arquivo\|dir\|glob>` continua disponível. Heurísticas v2: fatia por heading, **`kind` inferido** (ADR/decisão → `rule`, specs/rfc/runbook → `reference`), **prioridade inferida** (nunca/proibido/decision/must → `hard`), tags do heading + conteúdo (sem stopwords), scope sugerido de paths citados + palavras do heading validadas contra dirs reais de `src/` (nunca órfão), fonte com frontmatter → proposal 1:1, dedupe contra índice **e contra proposals anteriores (idempotente)**. Saída em `proposals.jsonl` para revisão humana; nunca escreve no acervo | ✅ v2, zero API |
+| `cordel init [--force] [--local]` | **setup repo-aware de primeira vez**: escaneia o layout de `.md` (sem prescrever pastas), escreve o config (`cordel.toml` na raiz, ou `.cordel/config.toml` com `--local`), mescla state em `.gitignore` (idempotente), **gera proposals** (pipeline de migração embutido) e imprime o report com hints de `kind` + template de frontmatter. **Cria zero diretórios**; recusa se já inicializado | ✅ v0.1.1 |
+| `cordel mine [--format text\|json] [--depth N]` | inventário instantâneo de layout para agentes: clusters por path/subpath com contagens, adoção de frontmatter, `kind_hint`, amostras de headings e `moat_candidates`. O harness/LLM usa o JSON para decidir a organização por projeto | ✅ v0.1.1 |
+| `import` | **REMOVIDO em v0.1.1** — a lógica virou pipeline compartilhado (`proposals::refresh`), executada por `init` (primeira vez) e `rebuild` (refresh contínuo). Breaking change em 0.x | ✅ consolidado |
 | `propose` | proposta de regra nova em `.cordel/proposals.jsonl` (id kebab-case, `propose.allow_targets` restritivo, corpo por `--file` ou stdin); revisão humana obrigatória | ✅ |
-| `list --scope <path\|glob> [--tag] [--kind rule\|table\|diagram\|image]` | regras e blocos que aplicam ao path (inverso do `context`, mesmo motor); `--kind` consulta artefatos no índice | ✅ |
+| `list --scope <path\|glob> [--tag] [--kind rule\|table\|diagram\|image] [--only rule\|reference]` | regras e blocos que aplicam ao path (inverso do `context`, mesmo motor); `--kind` consulta artefatos no índice | ✅ |
 | `search <query> [--semantic]` | busca lexical (regras + md_row + md_block) rankeada por hits; `--semantic` usa embeddings locais com cosseno em Rust | ✅ lexical; semântica com `hashing-256` |
 | `stats` | histórico em `.cordel/stats.jsonl` — **gravado automaticamente por `context`** (append-only) | ✅ |
 | `doctor [--tokens]` | agregação de `stats.jsonl`: invocações, economia %, regras mais injetadas | ✅ |
@@ -367,15 +382,20 @@ papel=admin    recurso=*       acao=allow
 ## 11. Layout do repositório (consumidor do cordel)
 
 ```text
-repo/
-├── docs/rules/              # .md canônicos (fonte, Git)
-├── .cordel/
-│   ├── config.toml
-│   ├── index.duckdb         # derivado, gitignored
-│   ├── proposals.jsonl      # append-only, gitignored
-│   ├── stats.jsonl          # append-only, gitignored
-│   └── cache/
-└── AGENTS.md
+repo/                         # layout EXEMPLO — não prescrito (v0.1.1):
+├── cordel.toml               # config na raiz (ou .cordel/config.toml)
+├── AGENTS.md                 # espelho always-on (gerado por cordel mirror)
+├── docs/
+│   ├── adr/                  # ADRs: 1 arquivo = 1 decisão (kind: rule)
+│   ├── specs/                # specs: kind: reference (buscável)
+│   └── rules/                # convenção opcional — regras podem viver em
+│   └── ...                   # QUALQUER pasta (frontmatter é o marcador)
+├── src/auth/RULES.md         # regra ao lado do código que governa
+└── .cordel/
+    ├── index.duckdb          # derivado, gitignored
+    ├── proposals.jsonl       # append-only, gitignored
+    ├── stats.jsonl           # append-only, gitignored
+    └── cache/
 ```
 
 Instrução de convenção no AGENTS.md do consumidor (fallback — via primária é hook, seção 12):
@@ -440,7 +460,7 @@ Escopo deliberado: o cordel é a camada normativa curada. Não é memória, não
 
 ## 13. Escopo do MVP
 
-> **Status (2026-12-28): MVP e pós-MVP implementados e validados — incluindo import v2 (scan do repo inteiro com exclusões de vendoring, heurísticas de kind/priority/tags/scope) e o campo `kind: rule\|reference` (reference é buscável, nunca injetado).** Todos os comandos das seções 8.1/8.2 estão funcionais em Rust, com 195 testes (unitários + round-trip do índice + e2e via `assert_cmd`), gate de cobertura de 95% linhas passando, clippy `-D warnings` limpo e workflow de CI (`ci.yml`). O índice DuckDB tem self-heal de schema (recria as tabelas quando uma coluna nova é adicionada — o índice é derivado e descartável por princípio). Comportamento verificado por dogfooding neste repositório: `import` scanovou 5 `.md` e gerou 33 proposals idempotentes (re-execução = 0 novas). Restam na seção 18: modelo ONNX de embeddings e extensões de v2.
+> **Status (2026-12-30, v0.1.1): MVP e pós-MVP implementados e validados, com a consolidação frontmatter-first.** Novidades da 0.1.1: **`cordel init`** repo-aware (config na raiz `cordel.toml` ou `--local`, zero diretórios prescritos, proposals geradas), **`cordel mine`** (inventário de layout em JSON/texto para o agente decidir a organização), **`import` consolidado** em pipeline compartilhado (`proposals::refresh` executado por init e rebuild — refresh contínuo e idempotente), default `rules.dirs = ["**/*.md"]` (frontmatter é o marcador, não a pasta), exclusões de vendoring via **`.gitignore` do projeto** (crate `ignore` do ripgrep), config em dois locais com precedência e warning de duplicação. Todos os comandos das seções 8.1/8.2 funcionais, 200+ testes, gate de cobertura 95%, clippy limpo, CI/workflows paralelos com cache. Índice DuckDB com self-heal de schema. Restam na seção 18: modelo ONNX de embeddings e extensões de v2.
 
 ## Princípio transversal do pós-MVP: zero API externa
 

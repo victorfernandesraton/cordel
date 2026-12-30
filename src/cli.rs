@@ -36,8 +36,10 @@ pub enum Cmd {
     Fmt(FmtArgs),
     /// Corpus health report from stats.jsonl.
     Doctor(DoctorArgs),
-    /// Slice a legacy moat (CLAUDE.md/AGENTS.md/.cursorrules) into proposals.
-    Import(ImportArgs),
+    /// Repo-aware first-time setup: config + proposals + report.
+    Init(InitArgs),
+    /// Instant layout inventory for agents (path/subpath clusters).
+    Mine(MineArgs),
     /// Record a proposed rule for human review (never writes .md).
     Propose(ProposeArgs),
     /// Compute local embeddings for all rules (offline, no external API).
@@ -149,10 +151,23 @@ pub struct DoctorArgs {
 }
 
 #[derive(clap::Args, Debug)]
-pub struct ImportArgs {
-    /// Legacy target: file, directory or glob. Without it, imports every
-    /// project .md outside vendoring/noise.
-    pub file: Option<String>,
+pub struct InitArgs {
+    /// Overwrite an existing config file.
+    #[arg(long)]
+    pub force: bool,
+    /// Use the encapsulated .cordel/config.toml instead of root cordel.toml.
+    #[arg(long)]
+    pub local: bool,
+}
+
+#[derive(clap::Args, Debug)]
+pub struct MineArgs {
+    /// Output format (text for humans, json for agents).
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: Format,
+    /// Path segments used to group clusters (default 2).
+    #[arg(long, default_value = "2")]
+    pub depth: usize,
 }
 
 #[derive(clap::Args, Debug)]

@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
-use walkdir::WalkDir;
 
 use crate::cli;
 use crate::config::{self, Config};
@@ -84,11 +83,18 @@ fn rebuild(config: &Config) -> Result<(), CordelError> {
         )?;
         indexed += 1;
     }
+    let proposals = crate::proposals::refresh(config)?;
     println!(
         "rebuild complete: {indexed} rule(s) indexed, {skipped} skipped, tokenizer {}{}",
         counter.prefix(),
         counter.model(),
     );
+    if proposals.written > 0 {
+        println!(
+            "proposals: {} new candidate(s) in .cordel/proposals.jsonl (curate them)",
+            proposals.written
+        );
+    }
     Ok(())
 }
 
@@ -127,6 +133,35 @@ pub fn hash_content(content: &str) -> String {
     format!("{digest:x}")
 }
 
+/// Walk the repo respecting the project's own `.gitignore` (plus hidden
+/// entries skipped) — the engine adapts to how the project already
+/// organizes itself; no hardcoded paths (design 17/18: zero fixed paths
+/// beyond the config location).
+fn gitignore_walk(config: &Config) -> Vec<String> {
+    let walker = ignore::WalkBuilder::new(&config.repo_root)
+        .follow_links(false)
+        .hidden(true)
+        .require_git(false)
+        .build();
+    let mut files = Vec::new();
+    for entry in walker.filter_map(|entry| entry.ok()) {
+        let is_file = entry
+            .file_type()
+            .map(|file_type| file_type.is_file())
+            .unwrap_or(false);
+        if !is_file {
+            continue;
+        }
+        let relative = relative_path(&config.repo_root, entry.path());
+        if relative.is_empty() {
+            continue;
+        }
+        files.push(relative);
+    }
+    files.sort();
+    files
+}
+
 /// Expand `rules.dirs` over the repo tree applying `rules.ignore` first.
 ///
 /// Both fields use gitignore-style patterns with `!` negation; last match
@@ -136,47 +171,24 @@ pub fn expand_sources(config: &Config) -> Result<Vec<String>, CordelError> {
     let exclude = compile_list(&config.rules_ignore, config.case_insensitive)?;
 
     let mut files = Vec::new();
-    for entry in WalkDir::new(&config.repo_root)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(|entry| entry.ok())
-    {
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let full = entry.path().to_string_lossy().to_string();
-        let relative = relative_path(&config.repo_root, entry.path());
-        if relative.is_empty() {
-            continue;
-        }
+    for relative in gitignore_walk(config) {
         if scope::evaluate(&exclude, &relative) == scope::Outcome::Applies {
             continue;
         }
         if scope::evaluate(&include, &relative) == scope::Outcome::Applies {
             files.push(relative);
         }
-        let _ = full;
     }
     files.sort();
     Ok(files)
 }
 
-/// All files under the repo root (minus `rules.ignore`), for orphan checks.
+/// All files under the repo root (gitignore-respecting, minus
+/// `rules.ignore`), for orphan checks and import scans.
 pub fn walk_repo(config: &Config) -> Result<Vec<String>, CordelError> {
     let exclude = compile_list(&config.rules_ignore, config.case_insensitive)?;
     let mut files = Vec::new();
-    for entry in WalkDir::new(&config.repo_root)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(|entry| entry.ok())
-    {
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let relative = relative_path(&config.repo_root, entry.path());
-        if relative.is_empty() {
-            continue;
-        }
+    for relative in gitignore_walk(config) {
         if scope::evaluate(&exclude, &relative) == scope::Outcome::Applies {
             continue;
         }

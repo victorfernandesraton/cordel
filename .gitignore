@@ -3,3 +3,5 @@
 /.cordel/cache/
 /.cordel/stats.jsonl
 /.cordel/proposals.jsonl
+# cordel derived state (index, proposals, stats, cache)
+.cordel/

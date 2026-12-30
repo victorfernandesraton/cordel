@@ -877,8 +877,10 @@ fn fmt_check_fails_on_messy_frontmatter_and_fmt_fixes() {
 }
 
 #[test]
-fn import_slices_legacy_moat_into_proposals() {
+fn init_generates_proposals_from_legacy_moat() {
+    // fresh project WITHOUT config: init is the one-stop onboarding
     let dir = setup_project();
+    std::fs::remove_dir_all(dir.path().join(".cordel")).expect("remove config");
     std::fs::write(
         dir.path().join("CLAUDE.md"),
         "## Auth Module\nuse bearer tokens in src/api/auth.py\n\n## Export Rules\nno exports without approval\n",
@@ -887,11 +889,15 @@ fn import_slices_legacy_moat_into_proposals() {
 
     bin()
         .current_dir(dir.path())
-        .args(["import", "CLAUDE.md"])
+        .args(["init"])
         .assert()
         .success()
-        .stdout(contains("2 candidate(s)"))
-        .stdout(contains("never writes to the corpus"));
+        .stdout(contains("cordel init:"))
+        .stdout(contains("wrote cordel.toml"))
+        .stdout(contains("proposals: 4 new candidate(s)"));
+
+    let config = std::fs::read_to_string(dir.path().join("cordel.toml")).expect("config");
+    assert!(config.contains("dirs = [\"**/*.md\"]"));
 
     let proposals =
         std::fs::read_to_string(dir.path().join(".cordel/proposals.jsonl")).expect("proposals");
@@ -899,7 +905,7 @@ fn import_slices_legacy_moat_into_proposals() {
     assert!(proposals.contains("auth-module"));
     assert!(proposals.contains("src/api/auth.py/**"));
 
-    // corpus untouched (decision 4)
+    // corpus untouched (decision 4) — and NO directories prescribed
     assert!(dir
         .path()
         .join("docs/rules/auth-module.md")
@@ -908,24 +914,35 @@ fn import_slices_legacy_moat_into_proposals() {
 }
 
 #[test]
-fn import_skips_ids_already_in_corpus() {
+fn init_refuses_when_already_initialized() {
     let dir = setup_project();
-    std::fs::write(
-        dir.path().join("CLAUDE.md"),
-        "## Auth export permissions\nreuse the existing auth rule\n",
-    )
-    .expect("write");
     bin()
         .current_dir(dir.path())
-        .args(["rebuild"])
+        .args(["init"])
+        .assert()
+        .code(1)
+        .stderr(contains("already initialized"));
+
+    // --force rewrites
+    bin()
+        .current_dir(dir.path())
+        .args(["init", "--force"])
         .assert()
         .success();
+    assert!(dir.path().join("cordel.toml").is_file());
+}
+
+#[test]
+fn init_local_flag_uses_encapsulated_config() {
+    let dir = setup_project();
+    std::fs::remove_dir_all(dir.path().join(".cordel")).expect("remove");
     bin()
         .current_dir(dir.path())
-        .args(["import", "CLAUDE.md"])
+        .args(["init", "--local"])
         .assert()
-        .success()
-        .stdout(contains("(1 duplicate(s), 0 in corpus, 0 skipped)"));
+        .success();
+    assert!(dir.path().join(".cordel/config.toml").is_file());
+    assert!(dir.path().join("cordel.toml").metadata().is_err());
 }
 
 #[test]
@@ -1059,11 +1076,14 @@ fn dupes_fails_without_index() {
         .stderr(contains("index missing"));
 }
 
-// ---------- import v2: whole-repo scan, vendoring, heuristics ----------
+// ---------- init v2: whole-repo scan, vendoring via gitignore, heuristics ----------
 
 #[test]
-fn import_scans_whole_repo_excluding_vendoring() {
+fn init_scans_whole_repo_excluding_vendoring_via_gitignore() {
     let dir = setup_project();
+    std::fs::remove_dir_all(dir.path().join(".cordel")).expect("remove config");
+    // vendoring is now excluded through the project's own .gitignore
+    std::fs::write(dir.path().join(".gitignore"), "node_modules/\n").expect("write");
     std::fs::create_dir_all(dir.path().join("node_modules/pkg")).expect("mkdir");
     std::fs::write(
         dir.path().join("node_modules/pkg/README.md"),
@@ -1086,18 +1106,10 @@ fn import_scans_whole_repo_excluding_vendoring() {
 
     bin()
         .current_dir(dir.path())
-        .args(["rebuild"])
-        .assert()
-        .success();
-
-    bin()
-        .current_dir(dir.path())
-        .args(["import"])
+        .args(["init"])
         .assert()
         .success()
-        .stdout(contains("scanned 4 file(s)"))
-        .stdout(contains("2 candidate(s)"))
-        .stdout(contains("never writes to the corpus"));
+        .stdout(contains("proposals: 4 new candidate(s)"));
 
     let proposals =
         std::fs::read_to_string(dir.path().join(".cordel/proposals.jsonl")).expect("proposals");
@@ -1105,6 +1117,8 @@ fn import_scans_whole_repo_excluding_vendoring() {
     assert!(proposals.contains("\"priority\":\"hard\""));
     assert!(proposals.contains("adr-001-nunca-commitar-env"));
     assert!(proposals.contains("\"kind\":\"reference\""));
+    assert!(proposals.contains("suggested_path"));
+    assert!(proposals.contains("docs/specs/auth-spec.md"));
     assert!(!proposals.contains("vendored readme"));
     assert!(!proposals.contains("license text"));
 }
@@ -1159,8 +1173,50 @@ fn reference_rules_are_searchable_but_never_injected() {
 }
 
 #[test]
-fn import_skips_files_already_in_corpus() {
+fn rebuild_refreshes_proposals_for_new_material() {
     let dir = setup_project();
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+
+    // new legacy material appears after the first rebuild
+    std::fs::write(
+        dir.path().join("CLAUDE.md"),
+        "## Rate Limit Rules\nnever exceed 100 rps\n",
+    )
+    .expect("write");
+
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success()
+        .stdout(contains("proposals: 1 new candidate(s)"));
+
+    // idempotent: a third rebuild adds nothing new
+    bin()
+        .current_dir(dir.path())
+        .args(["rebuild"])
+        .assert()
+        .success();
+    let proposals =
+        std::fs::read_to_string(dir.path().join(".cordel/proposals.jsonl")).expect("proposals");
+    assert_eq!(
+        proposals
+            .lines()
+            .filter(|line| line.contains("rate-limit-rules"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn mine_outputs_json_inventory_for_agents() {
+    let dir = setup_project();
+    // root-level md creates the (root) cluster with a moat candidate
+    std::fs::write(dir.path().join("CLAUDE.md"), "## Legacy\nmoat material\n").expect("write");
     bin()
         .current_dir(dir.path())
         .args(["rebuild"])
@@ -1169,41 +1225,19 @@ fn import_skips_files_already_in_corpus() {
 
     bin()
         .current_dir(dir.path())
-        .args(["import"])
+        .args(["mine", "--format", "json"])
         .assert()
         .success()
-        .stdout(contains("2 in corpus"))
-        .stdout(contains("0 candidate(s)"));
-}
-
-#[test]
-fn import_target_glob_and_dir_still_work() {
-    let dir = setup_project();
-    std::fs::create_dir_all(dir.path().join("docs/specs")).expect("mkdir");
-    std::fs::write(
-        dir.path().join("docs/specs/export-spec.md"),
-        "## Export Spec\nexport flow description\n",
-    )
-    .expect("write");
+        .stdout(contains("\"clusters\""))
+        .stdout(contains("\"kind_hint\""))
+        .stdout(contains("(root)"))
+        .stdout(contains("moat_candidates"))
+        .stdout(contains("docs/rules"));
 
     bin()
         .current_dir(dir.path())
-        .args(["import", "docs/specs/"])
+        .args(["mine"])
         .assert()
         .success()
-        .stdout(contains("scanned 1 file(s)"));
-
-    bin()
-        .current_dir(dir.path())
-        .args(["import", "docs/specs/*.md"])
-        .assert()
-        .success()
-        .stdout(contains("scanned 1 file(s)"));
-
-    bin()
-        .current_dir(dir.path())
-        .args(["import", "docs/nothing/"])
-        .assert()
-        .code(1)
-        .stderr(contains("no markdown found"));
+        .stdout(contains("layout inventory"));
 }

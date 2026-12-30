@@ -1,6 +1,6 @@
 [package]
 name = "cordel-cli"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Normative corpus CLI for AI agents: scope-based selective injection of .md rules with token measurement"
 license = "GPL-3.0-or-later"
@@ -35,9 +35,13 @@ sha2 = "0.10"
 # at runtime ("libduckdb.so: cannot open shared object file"). Bundling
 # compiles DuckDB into the binary — self-contained CLI, no runtime .so.
 duckdb = { version = "1", default-features = false, features = ["bundled"] }
+ignore = "0.4"
 pulldown-cmark = "0.13"
 tiktoken-rs = "0.6"
 zeroize = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
