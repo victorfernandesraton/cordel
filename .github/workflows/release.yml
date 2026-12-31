@@ -35,7 +35,7 @@ jobs:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
       - uses: Swatinem/rust-cache@v2
-      - run: cargo llvm-cov --fail-under-lines 95
+      - run: cargo llvm-cov --fail-under-lines 95 --locked
 
   publish:
     needs: [lint, test]
@@ -69,7 +69,7 @@ jobs:
 
       - name: Publish to crates.io
         if: steps.already_published.outputs.skip != 'true'
-        run: cargo publish --token "${{ secrets.CARGO_TOKEN }}"
+        run: cargo publish --token "${{ secrets.CARGO_TOKEN }}" --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_TOKEN }}
 

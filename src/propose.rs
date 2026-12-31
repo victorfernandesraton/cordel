@@ -25,6 +25,12 @@ pub struct Proposal {
 /// Run the propose command.
 pub fn run(args: &ProposeArgs) -> Result<(), CordelError> {
     let config = config::load()?;
+    run_with(&config, args)
+}
+
+/// Environment-independent core: the loaded config is injected, so tests
+/// exercise the validation rules themselves (never the ambient cwd/state).
+pub fn run_with(config: &config::Config, args: &ProposeArgs) -> Result<(), CordelError> {
     let priority = match args.priority.as_deref() {
         None => "soft".to_string(),
         Some("hard") => "hard".to_string(),
@@ -37,7 +43,7 @@ pub fn run(args: &ProposeArgs) -> Result<(), CordelError> {
     };
     validate_id(&args.id)?;
     let target = format!("docs/rules/{}.md", args.id);
-    check_allow_targets(&config, &target)?;
+    check_allow_targets(config, &target)?;
     let body = read_body(args)?;
     let proposal = Proposal {
         kind: "new-rule".to_string(),
@@ -159,7 +165,8 @@ mod tests {
     #[test]
     fn priorities_are_validated() {
         // read_body on "-" would block on stdin; validate priority via a
-        // body file so the error surfaces before any stdin read.
+        // body file so the error surfaces before any stdin read. The
+        // config is injected: the test is environment-independent.
         let dir = tempfile::tempdir().expect("tempdir");
         let body_path = dir.path().join("body.txt");
         std::fs::write(&body_path, "body text").expect("write");
@@ -170,8 +177,49 @@ mod tests {
             priority: Some("urgent".to_string()),
             body: Some(body_path.to_string_lossy().to_string()),
         };
-        let error = run(&args).expect_err("must fail");
+        let config = test_config(dir.path());
+        let error = run_with(&config, &args).expect_err("must fail");
         assert!(error.to_string().contains("invalid priority"));
+    }
+
+    /// Minimal deterministic config for injected tests.
+    fn test_config(repo_root: &std::path::Path) -> config::Config {
+        config::Config {
+            repo_root: repo_root.to_path_buf(),
+            index_path: repo_root.join("index.duckdb"),
+            proposals_path: repo_root.join("proposals.jsonl"),
+            cache_dir: repo_root.join("cache"),
+            rules_dirs: vec!["**/*.md".to_string()],
+            rules_ignore: vec![],
+            case_insensitive: false,
+            default_budget: 2000,
+            infer_roots: vec![],
+            fallback_scopes: vec![],
+            require_fields: vec![],
+            lint_exclude: vec![],
+            fail_on_warning: false,
+            allow_targets: vec![],
+            import_exclude: vec![],
+            default_model: "gpt-4o".to_string(),
+        }
+    }
+
+    #[test]
+    fn run_with_records_proposal_for_curation() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let body_path = dir.path().join("body.txt");
+        std::fs::write(&body_path, "the body").expect("write");
+        let args = ProposeArgs {
+            id: "valid-rule".to_string(),
+            scopes: vec!["src/**".to_string()],
+            tags: vec![],
+            priority: None,
+            body: Some(body_path.to_string_lossy().to_string()),
+        };
+        let config = test_config(dir.path());
+        run_with(&config, &args).expect("propose succeeds");
+        let proposals = std::fs::read_to_string(config.proposals_path).expect("proposals written");
+        assert!(proposals.contains("valid-rule"));
     }
 
     #[test]
